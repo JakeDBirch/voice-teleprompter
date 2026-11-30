@@ -69,8 +69,8 @@ body.idle{cursor:none}
 kbd{background:var(--ui2);border:1px solid #3a3d44;border-radius:4px;padding:1px 5px;font-size:12px}
 
 #empty{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px 16px 70px;pointer-events:none}
-#empty div{max-width:560px;color:var(--muted);font-size:17px;line-height:1.5;text-align:center}
-#empty b{color:var(--uifg)}
+#empty div{max-width:560px;color:color-mix(in srgb,var(--fg) 65%,var(--bg));font-size:17px;line-height:1.5;text-align:center}
+#empty b{color:var(--fg)}
 
 dialog{background:var(--ui);color:var(--uifg);border:1px solid #3a3d44;border-radius:10px;padding:16px;width:min(720px,92vw)}
 dialog::backdrop{background:rgba(0,0,0,.6)}
@@ -120,6 +120,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <datalist id="langs"><option>en-US<option>en-GB<option>en-AU<option>en-CA<option>es-ES<option>es-MX<option>fr-FR<option>de-DE<option>it-IT<option>pt-BR<option>nl-NL<option>ja-JP</datalist>
   <label><input type="checkbox" id="sDim"> Dim words already spoken</label>
   <label><input type="checkbox" id="sLight"> Black text on white background</label>
+  <label><input type="checkbox" id="sBack"> Saying "back" or "go back" re-reads the sentence</label>
 
   <h3>Google Docs link</h3>
   <label>OAuth client ID</label>
@@ -136,6 +137,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 
   <h3>Controls</h3>
   <p><kbd>Space</kbd> start / stop listening<br>
+  Say <b>"back"</b> or <b>"go back"</b> to return to the start of the sentence (again for the one before)<br>
   <kbd>F</kbd> full screen on / off (<kbd>Esc</kbd> also exits)<br>
   <kbd>Click</kbd> a word to jump there<br>
   <kbd>Double-click</kbd> a paragraph to edit<br>
@@ -170,7 +172,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem('tp.'+k, JSON.stringify(v)); }catch{} }
 };
 const settings = Object.assign(
-  { size:64, width:88, read:20, line:135, lang:navigator.language || 'en-US', dim:true, light:false, clientId:'' },
+  { size:64, width:88, read:20, line:135, lang:navigator.language || 'en-US', dim:true, light:false, backCmd:true, clientId:'' },
   store.get('settings', {}));
 // Built-in OAuth client ID, used whenever none has been typed into Settings on this browser.
 const DEFAULT_CLIENT_ID = '629193193557-v9kq4fmf5l27lnckbl047u9tvr91bvva.apps.googleusercontent.com';
@@ -187,7 +189,7 @@ function applySettings(){
   $('sWidth').value = settings.width; $('vWidth').textContent = settings.width + '%';
   $('sRead').value = settings.read; $('vRead').textContent = settings.read + '%';
   $('sLine').value = settings.line; $('vLine').textContent = (settings.line/100).toFixed(2);
-  $('sLang').value = settings.lang; $('sDim').checked = settings.dim; $('sLight').checked = !!settings.light; $('sClient').value = settings.clientId;
+  $('sLang').value = settings.lang; $('sDim').checked = settings.dim; $('sLight').checked = !!settings.light; $('sBack').checked = !!settings.backCmd; $('sClient').value = settings.clientId;
   store.set('settings', settings);
   retarget();
 }
@@ -360,8 +362,56 @@ function hearWords(words){
 }
 const toWords = s => s.split(SPLIT).map(norm).filter(Boolean);
 
+// Start of the sentence containing word index w (a sentence starts a paragraph or follows . ! ?).
+function sentenceStart(w){
+  if (!W.length) return 0;
+  let ti = W[Math.min(w, W.length - 1)].t;
+  while (ti > 0 && T[ti-1].p === T[ti].p && !/[.!?…]["'”’)\]]*$/.test(tokText(ti - 1))) ti--;
+  const i = W.findIndex(x => x.t >= ti);
+  return i < 0 ? W.length : i;
+}
+function tokText(ti){
+  const t = T[ti];
+  if (t.el) return t.el.textContent;
+  return (t.p.text.match(/\S+/g) || [])[ti - T.findIndex(x => x.p === t.p)] || '';
+}
+function goBackSentence(){
+  let s = sentenceStart(pos);
+  if (pos - s <= 1 && s > 0) s = sentenceStart(s - 1);   // already at a sentence start: previous sentence
+  setPos(s, false);
+}
+function onResults(results){
+  lastResults = results;
+  const chunks = [];
+  for (let i = Math.max(skipResult, results.length - 2); i < results.length; i++){
+    let w = toWords(results[i][0].transcript), off = 0;
+    if (i === skipResult && skipWords){ off = skipWords; w = w.slice(off); }
+    chunks.push({ i, w, off });
+  }
+  const tailChunk = chunks[chunks.length - 1], mark = () => { if (tailChunk){ seenResult = tailChunk.i; seenWords = tailChunk.off + tailChunk.w.length; } };
+  // A spoken "back" / "go back" that the script does not call for here steps back a sentence.
+  if (settings.backCmd){
+    let scripted = false;
+    for (let k = Math.max(0, pos - 4); k < Math.min(W.length, pos + 8); k++) if (W[k].n === 'back') scripted = true;
+    if (!scripted){
+      let n = 0, last = null;
+      const fresh = (c, k) => c.i > seenResult || (c.i === seenResult && c.off + k >= seenWords);   // not heard in an earlier update
+      chunks.forEach(c => c.w.forEach((x, k) => { if (x === 'back' && fresh(c, k)){ n++; last = { c, k }; } }));
+      if (n){
+        skipResult = last.c.i; skipWords = last.c.off + last.k + 1;
+        while (n--) goBackSentence();
+        let rest = last.c.w.slice(last.k + 1);
+        for (const c of chunks) if (c.i > last.c.i) rest = rest.concat(c.w);
+        mark(); hearWords(rest);
+        return;
+      }
+    }
+  }
+  mark();
+  hearWords(chunks.flatMap(c => c.w));
+}
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, listening = false, skipResult = 0, skipWords = 0, lastResults = null, restartDelay = 0;
+let rec = null, listening = false, skipResult = 0, skipWords = 0, seenResult = 0, seenWords = 0, lastResults = null, restartDelay = 0;
 function markJump(){
   // Ignore everything said before a manual jump so old words can't pull the position back.
   if (!lastResults || !lastResults.length){ skipResult = 0; skipWords = 0; return; }
@@ -375,17 +425,8 @@ function startListening(){
 }
 function spawnRec(){
   rec = new SR(); rec.continuous = true; rec.interimResults = true; rec.lang = settings.lang;
-  rec.onstart = () => { skipResult = 0; skipWords = 0; lastResults = null; $('mic').dataset.s = 'on'; };
-  rec.onresult = e => {
-    lastResults = e.results; restartDelay = 0;
-    let words = [];
-    for (let i = Math.max(skipResult, e.results.length - 2); i < e.results.length; i++){
-      let w = toWords(e.results[i][0].transcript);
-      if (i === skipResult && skipWords) w = w.slice(skipWords);
-      words = words.concat(w);
-    }
-    hearWords(words);
-  };
+  rec.onstart = () => { skipResult = 0; skipWords = 0; seenResult = 0; seenWords = 0; lastResults = null; $('mic').dataset.s = 'on'; };
+  rec.onresult = e => { restartDelay = 0; onResults(e.results); };
   rec.onerror = e => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture'){
       listening = false; updateListenUi(); $('mic').dataset.s = 'err';
@@ -758,6 +799,7 @@ $('copyAll').onclick = () => navigator.clipboard.writeText(paras.map(p => p.text
 for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line']])
   $(id).oninput = e => { settings[key] = +e.target.value; applySettings(); };
 $('sDim').onchange = e => { settings.dim = e.target.checked; applySettings(); };
+$('sBack').onchange = e => { settings.backCmd = e.target.checked; applySettings(); };
 $('sLight').onchange = e => { settings.light = e.target.checked; applySettings(); };
 $('sClient').oninput = e => { settings.clientId = e.target.value.trim(); store.set('settings', settings); };
 $('sLang').onchange = e => {
@@ -810,7 +852,7 @@ updateStatus();
 requestAnimationFrame(frame);
 
 // Hooks for testing without a microphone.
-window.tp = { hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: paras.map(p => p.text), target }), sync };
+window.tp = { results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: paras.map(p => p.text), target }), sync };
 </script>
 </body>
 </html>

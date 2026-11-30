@@ -31,6 +31,7 @@ After that, paste a Google Doc link into the bar and press **Open**. The first t
 | Start or stop voice tracking | **Start listening** or `Space` |
 | Full screen | **Full screen** or `F` (`Esc` exits) |
 | Jump to a word | Click it |
+| Re-read a sentence | Say "back" or "go back" (say it again for the sentence before) |
 | Edit a paragraph | Double-click it, type, then `Enter` (`Esc` cancels) |
 | Nudge the position | `↑` / `↓`, `PgUp` / `PgDn`, `Home`, or the mouse wheel |
 | Pull in changes made in Google Docs, or retry a save | Click the status pill |
