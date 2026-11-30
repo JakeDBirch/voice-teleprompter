@@ -39,6 +39,7 @@ body.nodim .w.done{color:inherit}
 #bar{position:fixed;bottom:0;left:0;right:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
   padding:8px 34px 8px 12px;background:rgba(22,24,28,.94);color:var(--uifg);font-size:14px;transition:opacity .4s}
 body.idle #bar{opacity:0;pointer-events:none}
+body.idle{cursor:none}
 #bar input[type=text]{flex:1 1 220px;min-width:140px;background:var(--ui2);border:1px solid #3a3d44;
   border-radius:6px;padding:7px 10px}
 .btn{background:var(--ui2);border:1px solid #3a3d44;border-radius:6px;padding:7px 12px;cursor:pointer;white-space:nowrap}
@@ -102,6 +103,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <button class="btn" id="listen">Start listening</button>
   <button class="btn" id="smaller" title="Smaller text">A−</button>
   <button class="btn" id="bigger" title="Bigger text">A+</button>
+  <button class="btn" id="full" title="Full screen (F)">Full screen</button>
   <button class="btn" id="gear">Settings</button>
   <span id="title"></span>
   <span id="status" data-s="local" title="Click to sync with the doc now">No script</span>
@@ -134,6 +136,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 
   <h3>Controls</h3>
   <p><kbd>Space</kbd> start / stop listening<br>
+  <kbd>F</kbd> full screen on / off (<kbd>Esc</kbd> also exits)<br>
   <kbd>Click</kbd> a word to jump there<br>
   <kbd>Double-click</kbd> a paragraph to edit<br>
   <kbd>Enter</kbd> finish edit, <kbd>Esc</kbd> cancel edit<br>
@@ -401,7 +404,7 @@ function stopListening(){
 function updateListenUi(){
   $('listen').textContent = listening ? 'Stop listening' : 'Start listening';
   $('listen').classList.toggle('on', listening);
-  if (!listening) document.body.classList.remove('idle');
+  if (!listening && !isFull()) document.body.classList.remove('idle');
 }
 
 /* ---------- editing ---------- */
@@ -734,6 +737,20 @@ $('pasteOk').onclick = () => {
 $('listen').onclick = () => listening ? stopListening() : startListening();
 $('smaller').onclick = () => { settings.size = Math.max(24, settings.size - 4); applySettings(); };
 $('bigger').onclick = () => { settings.size = Math.min(180, settings.size + 4); applySettings(); };
+const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+function toggleFull(){
+  const d = document.documentElement;
+  if (isFull()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  else {
+    const req = d.requestFullscreen || d.webkitRequestFullscreen;
+    if (!req){ toast('This browser does not support full screen from a page. Use the browser\'s own full screen instead.'); return; }
+    const r = req.call(d); if (r && r.catch) r.catch(() => toast('Full screen was blocked by the browser.'));
+  }
+}
+function onFullChange(){ $('full').textContent = isFull() ? 'Exit full screen' : 'Full screen'; wake(); setTimeout(retarget, 100); }
+document.addEventListener('fullscreenchange', onFullChange);
+document.addEventListener('webkitfullscreenchange', onFullChange);
+$('full').onclick = toggleFull;
 $('gear').onclick = () => $('panel').classList.toggle('open');
 $('closePanel').onclick = () => $('panel').classList.remove('open');
 $('status').onclick = () => { if (docId) sync(true); };
@@ -763,6 +780,7 @@ document.addEventListener('keydown', e => {
     case 'PageDown': e.preventDefault(); paraStart(1); break;
     case 'PageUp': e.preventDefault(); paraStart(-1); break;
     case 'Home': e.preventDefault(); setPos(0, true); break;
+    case 'f': case 'F': e.preventDefault(); toggleFull(); break;
     case 'Escape': $('panel').classList.remove('open'); break;
   }
 });
@@ -772,7 +790,7 @@ let idleTimer = 0;
 function wake(){
   document.body.classList.remove('idle'); clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
-    if (listening && !$('panel').classList.contains('open') && !$('pasteDlg').open && !$('bar').contains(document.activeElement))
+    if ((listening || isFull()) && !$('panel').classList.contains('open') && !$('pasteDlg').open && document.activeElement !== $('url'))
       document.body.classList.add('idle');
   }, 3000);
 }

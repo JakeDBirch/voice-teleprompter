@@ -29,6 +29,7 @@ After that, paste a Google Doc link into the bar and press **Open**. The first t
 | Action | How |
 | --- | --- |
 | Start or stop voice tracking | **Start listening** or `Space` |
+| Full screen | **Full screen** or `F` (`Esc` exits) |
 | Jump to a word | Click it |
 | Edit a paragraph | Double-click it, type, then `Enter` (`Esc` cancels) |
 | Nudge the position | `↑` / `↓`, `PgUp` / `PgDn`, `Home`, or the mouse wheel |
