@@ -25,8 +25,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .para.heading{color:var(--accent);font-size:.8em;text-transform:uppercase;letter-spacing:.04em}
 .para.bullet{padding-left:1.1em;position:relative}
 .para.bullet::before{content:"•";position:absolute;left:.15em}
-.para.editing{outline:2px dashed var(--accent);outline-offset:8px;caret-color:var(--accent);min-height:calc(1em*var(--line))}
-.w{cursor:pointer;transition:color .25s}
+.para.editing{caret-color:var(--accent);min-height:calc(1em*var(--line))}
+#script{cursor:text}
+::selection{background:color-mix(in srgb,var(--accent) 45%,transparent)}
+.w{transition:color .25s}
 .w.done{color:var(--dim)}
 .w.b{font-weight:800}.w.i{font-style:italic}.w.u{text-decoration:underline}
 body.nodim .w.done{color:inherit}
@@ -39,7 +41,7 @@ body.nodim .w.done{color:inherit}
 #bar{position:fixed;bottom:0;left:0;right:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
   padding:8px 34px 13px 12px;background:rgba(22,24,28,.94);color:var(--uifg);font-size:14px;transition:opacity .4s}
 body.idle #bar{opacity:0;pointer-events:none}
-body.idle{cursor:none}
+body.idle,body.idle *{cursor:none}
 #bar input[type=text]{flex:1 1 220px;min-width:140px;background:var(--ui2);border:1px solid #3a3d44;
   border-radius:6px;padding:7px 10px}
 .btn{background:var(--ui2);border:1px solid #3a3d44;border-radius:6px;padding:7px 12px;cursor:pointer;white-space:nowrap}
@@ -97,7 +99,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 
 <div id="empty"><div>
   <b>Paste a Google Doc link below and press Open</b>, or use <b>Paste text</b> to try it without Google.<br><br>
-  Then press <b>Start listening</b> and read aloud. Double-click any paragraph to edit it.
+  Then press <b>Start listening</b> and read aloud. Click anywhere in the script to edit it.
 </div></div>
 
 <div id="bar">
@@ -143,10 +145,10 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <p><kbd>Space</kbd> start / stop listening<br>
   Say <b>"back"</b> or <b>"go back"</b> to return to the start of the sentence (again for the one before)<br>
   <kbd>F</kbd> full screen on / off (<kbd>Esc</kbd> also exits)<br>
-  <kbd>Click</kbd> a word to jump there<br>
-  <kbd>Double-click</kbd> a paragraph to edit<br>
+  <kbd>Click</kbd> anywhere in the script to edit there<br>
+  <kbd>Option</kbd>+<kbd>Click</kbd> a word to move the reading position there<br>
   While editing: <kbd>Enter</kbd> new paragraph, <kbd>Backspace</kbd> at the start of a paragraph joins it to the one above,
-  arrow keys or a click move between paragraphs, <kbd>Esc</kbd> finishes<br>
+  <kbd>Esc</kbd> or a click outside the text finishes<br>
   <kbd>↑</kbd> <kbd>↓</kbd> back / forward a few words<br>
   <kbd>PgUp</kbd> <kbd>PgDn</kbd> previous / next paragraph<br>
   <kbd>Home</kbd> back to the top<br>
@@ -219,7 +221,7 @@ function newPara(text, extra){
 }
 function renderPara(p){
   const el = p.el, t = p.text;
-  el.className = 'para' + (p.kind === 'h' ? ' heading' : '') + (p.bullet ? ' bullet' : '') + (t.trim() ? '' : ' empty');
+  el.className = 'para' + (p.kind === 'h' ? ' heading' : '') + (p.bullet ? ' bullet' : '') + (t.trim() ? '' : ' empty') + (p.editing ? ' editing' : '');
   el.textContent = ''; p.tokEls = [];
   const re = /\S+/g; let m, last = 0;
   while ((m = re.exec(t))){
@@ -256,7 +258,7 @@ function reindex(){
     const toks = p.text.match(/\S+/g) || [];
     toks.forEach((tok, k) => {
       const ti = T.length;
-      T.push({ p, el: p.editing ? null : p.tokEls[k] });
+      T.push({ p, el: p.tokEls[k] });
       for (const part of tok.split(SPLIT)){ const n = norm(part); if (n) W.push({ n, t: ti }); }
     });
     p.wCount = W.length - p.wStart;
@@ -277,10 +279,10 @@ function paint(){
 /* ---------- scrolling ---------- */
 let target = 0, cur = 0, manual = false, manualTimer = 0, lastFrame = 0;
 const readPx = () => stage.clientHeight * settings.read / 100;
+const tokEl = t => t.el && t.el.isConnected ? t.el : t.p.el;   // a word being retyped may have lost its element
 function retarget(){
   if (!T.length){ target = 0; return; }
-  const tok = T[Math.min(tokenPos(), T.length - 1)];
-  const el = tok.el || tok.p.el;
+  const el = tokEl(T[Math.min(tokenPos(), T.length - 1)]);
   const y = el.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop;
   target = Math.max(0, y - readPx());
 }
@@ -305,7 +307,7 @@ function posFromReadingLine(){
   const y = stage.getBoundingClientRect().top + readPx() + 2;
   let lo = 0, hi = T.length - 1;
   while (lo < hi){
-    const mid = (lo + hi) >> 1, el = T[mid].el || T[mid].p.el;
+    const mid = (lo + hi) >> 1, el = tokEl(T[mid]);
     if (el.getBoundingClientRect().bottom > y) hi = mid; else lo = mid + 1;
   }
   let w = W.findIndex(x => x.t >= lo);
@@ -457,7 +459,7 @@ function updateListenUi(){
 }
 
 /* ---------- editing ---------- */
-let editing = null, idleSave = 0, syncTimer = 0, pendingHop = null;
+let editing = null, idleSave = 0, syncTimer = 0;
 const readEl = el => el.textContent.replace(/[\r\n\u000b ]/g, ' ');
 const live = () => paras.filter(p => !p.deleted);
 function restyle(oldT, oldS, newT){
@@ -494,10 +496,9 @@ function enterEdit(p, x, y, off){
   if (editing) commitEdit(true);
   editing = p; p.editing = true;
   const el = p.el;
-  el.textContent = p.text; el.classList.add('editing'); el.classList.remove('empty');
+  el.classList.add('editing');
   try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
   el.spellcheck = false;
-  reindex();
   el.focus({ preventScroll:true });
   if (off != null){ setCaret(el, off); return; }
   let range = null;
@@ -511,10 +512,15 @@ function enterEdit(p, x, y, off){
     const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
   } else setCaret(el, p.text.length);
 }
+// Take what was typed into the model, then redraw the paragraph's words with the caret where it was.
 function absorbEdit(p){
   const t = readEl(p.el);
-  if (t !== p.text){ p.styles = restyle(p.text, p.styles, t); p.text = t; return true; }
-  return false;
+  if (t === p.text) return false;
+  const so = selOffsets(p.el);
+  p.styles = restyle(p.text, p.styles, t); p.text = t;
+  renderPara(p);
+  if (so && editing === p) setCaret(p.el, so[0]);
+  return true;
 }
 function commitEdit(final){
   const p = editing; if (!p) return;
@@ -548,7 +554,7 @@ function replaceRange(p, a, b, str){
   for (let i = 0; i <= full.length; i++){
     if (i < full.length && full[i] !== '\n') continue;
     const text = full.slice(start, i), styles = st.slice(start, i);
-    if (cur === p && start === 0){ p.text = text; p.styles = styles; p.el.textContent = text; }
+    if (cur === p && start === 0){ p.text = text; p.styles = styles; renderPara(p); }
     else {
       const q = newPara(text, { styles, kind: p.kind === 'h' ? 'p' : p.kind, bullet: p.bullet });
       paras.splice(paras.indexOf(cur) + 1, 0, q); cur.el.after(q.el); cur = q;
@@ -565,7 +571,7 @@ function mergeInto(keep, gone, focusOff){
   keep.text += gone.text; keep.styles = st;
   if (editing === gone){ editing = null; gone.editing = false; clearTimeout(idleSave); }
   removePara(gone);
-  if (editing === keep){ keep.el.textContent = keep.text; setCaret(keep.el, focusOff == null ? off : focusOff); reindex(); afterChange(); }
+  if (editing === keep){ renderPara(keep); setCaret(keep.el, focusOff == null ? off : focusOff); reindex(); afterChange(); }
   else { renderPara(keep); enterEdit(keep, 0, 0, off); afterChange(); }
 }
 function caretBox(el, off){
@@ -574,26 +580,23 @@ function caretBox(el, off){
   const er = el.getBoundingClientRect(), lh = parseFloat(getComputedStyle(el).lineHeight) || 40;
   return off === 0 ? { top: er.top, bottom: er.top + lh, left: er.left } : { top: er.bottom - lh, bottom: er.bottom, left: er.right };
 }
-scriptEl.addEventListener('dblclick', e => {
-  const el = e.target.closest('.para'); if (!el || el._p.editing) return;
-  e.preventDefault(); enterEdit(el._p, e.clientX, e.clientY);
-});
 scriptEl.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  if (e.altKey){ e.preventDefault(); return; }            // Option-click moves the reading position instead
   const el = e.target.closest('.para');
-  pendingHop = editing && el && el._p !== editing ? el._p : null;   // while editing, one click moves to another paragraph
+  if (el && !el._p.editing) enterEdit(el._p, e.clientX, e.clientY);
 });
 scriptEl.addEventListener('click', e => {
-  if (pendingHop){
-    const p = pendingHop; pendingHop = null;
-    if (!p.deleted && paras.includes(p)) enterEdit(p, e.clientX, e.clientY);
-    return;
-  }
-  const s = e.target.closest('.w'); if (!s || editing) return;
+  if (!e.altKey) return;
+  const s = e.target.closest('.w'); if (!s) return;
   const ti = T.findIndex(t => t.el === s);
   if (ti < 0) return;
   let w = W.findIndex(x => x.t >= ti); if (w < 0) w = W.length;
   setPos(w, true);
 });
+let composing = false;
+scriptEl.addEventListener('compositionstart', () => { composing = true; });
+scriptEl.addEventListener('compositionend', () => { composing = false; });
 scriptEl.addEventListener('keydown', e => {
   if (!editing) return;
   e.stopPropagation();
@@ -639,7 +642,8 @@ scriptEl.addEventListener('input', () => {
   if (!editing) return;
   updateStatus(true);
   clearTimeout(idleSave);
-  idleSave = setTimeout(() => { if (editing) commitEdit(false); }, 2500);
+  const tick = () => { if (!editing) return; if (composing) idleSave = setTimeout(tick, 1000); else commitEdit(false); };
+  idleSave = setTimeout(tick, 2500);
 });
 scriptEl.addEventListener('focusout', e => { if (editing && e.target === editing.el) commitEdit(true); });
 
@@ -1019,7 +1023,7 @@ updateStatus();
 requestAnimationFrame(frame);
 
 // Hooks for testing without a microphone.
-window.tp = { results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: live().map(p => p.text), target }), sync };
+window.tp = { seek: t => { const ti = T.findIndex(x => x.el && x.el.textContent === t), w = W.findIndex(x => x.t >= ti); if (w >= 0) setPos(w, true); }, results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: live().map(p => p.text), target }), sync };
 </script>
 </body>
 </html>
