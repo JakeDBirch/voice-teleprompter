@@ -340,6 +340,7 @@ function setPos(np, jumped){
   ahead = !jumped && np > pos;
   pos = np; paint();
   if (jumped){ markJump(); seeking = true; }   // a deliberate jump scrolls even while paused
+  else seeking = false;                         // back to following the voice at reading speed
 }
 function posFromReadingLine(){
   if (!T.length) return;
