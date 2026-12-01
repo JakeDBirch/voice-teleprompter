@@ -328,7 +328,7 @@ function frame(now){
   if (manual || Math.abs(actual - cur) > 2) cur = actual;
   if (Math.abs(target - cur) <= 0.5) seeking = false;
   if (!manual && (!paused || seeking) && Math.abs(target - cur) > 0.5){
-    const glide = settings.glide || 600, tau = target < cur ? Math.min(glide, 150) : glide;   // going back is always quick
+    const glide = settings.glide || 600, tau = seeking || target < cur ? Math.min(glide, 150) : glide;   // going back, and any deliberate jump, is always quick
     cur += (target - cur) * (1 - Math.exp(-dt / tau));
     stage.scrollTop = cur;
   }
