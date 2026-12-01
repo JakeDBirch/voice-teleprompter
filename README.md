@@ -32,15 +32,18 @@ After that, paste a Google Doc link into the bar and press **Open**. The first t
 | Full screen | **Full screen** or `F` (`Esc` exits) |
 | Jump to a word | Click it |
 | Re-read a sentence | Say "back" or "go back" (say it again for the sentence before) |
-| Edit a paragraph | Double-click it, type, then `Enter` (`Esc` cancels) |
+| Edit the script | Double-click a paragraph and type. `Esc` or a click outside the text finishes |
+| Add a paragraph | While editing, press `Enter` (splits at the cursor) |
+| Remove or join paragraphs | While editing, `Backspace` at the start of a paragraph joins it to the one above; `Delete` at the end joins the one below |
+| Move between paragraphs while editing | Arrow keys, or click another paragraph |
 | Nudge the position | `↑` / `↓`, `PgUp` / `PgDn`, `Home`, or the mouse wheel |
 | Pull in changes made in Google Docs, or retry a save | Click the status pill |
 
-The toolbar hides while listening and comes back when the mouse moves. The dot in the bottom-right corner is green while the microphone is live.
+The toolbar hides while listening and comes back when the mouse moves. The dot in the bottom-right corner is green while the microphone is live. The thin bar along the bottom edge shows how far through the script you are.
 
 ## How saving works
 
-- An edit is written to the doc when you press `Enter` or click away, and also after 2.5 seconds without typing.
+- Edits are written to the doc when you finish editing or move to another paragraph, and also after 2.5 seconds without typing. That includes added, split, joined and removed paragraphs.
 - Only the changed words are replaced, so formatting and comments elsewhere in the doc are untouched.
 - Before each save the page re-reads the doc. Changes made in Google Docs are pulled into the prompter. If the same paragraph was changed in both places, the doc's version wins and your wording is kept in a panel at the bottom so you can copy it.
 - The status pill shows **Saved to doc**, **Unsaved edits**, **Saving…**, or an error. Closing the tab with unsaved edits triggers a warning.
@@ -48,7 +51,8 @@ The toolbar hides while listening and comes back when the mouse moves. The dot i
 
 ## Limits
 
-- Edits are wording changes inside existing paragraphs. To add or remove whole paragraphs, do it in Google Docs and click the status pill to pull the change in.
+- Paragraphs added here take the formatting of the paragraph above them (a paragraph added after a heading becomes normal text). Bold, italics and other formatting can only be applied in Google Docs.
+- A paragraph that holds an image or footnote cannot be removed from here.
 - Only the first tab of a doc is used. Headers, footers and footnotes are ignored.
 - An edit that would cross an inline image or footnote is not written; make that change in Google Docs.
 - Soft line breaks (Shift+Enter in Docs) are shown as spaces.

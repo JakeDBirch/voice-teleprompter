@@ -25,7 +25,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .para.heading{color:var(--accent);font-size:.8em;text-transform:uppercase;letter-spacing:.04em}
 .para.bullet{padding-left:1.1em;position:relative}
 .para.bullet::before{content:"•";position:absolute;left:.15em}
-.para.editing{outline:2px dashed var(--accent);outline-offset:8px;caret-color:var(--accent)}
+.para.editing{outline:2px dashed var(--accent);outline-offset:8px;caret-color:var(--accent);min-height:calc(1em*var(--line))}
 .w{cursor:pointer;transition:color .25s}
 .w.done{color:var(--dim)}
 .w.b{font-weight:800}.w.i{font-style:italic}.w.u{text-decoration:underline}
@@ -37,7 +37,7 @@ body.nodim .w.done{color:inherit}
   border-right-width:0}
 
 #bar{position:fixed;bottom:0;left:0;right:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
-  padding:8px 34px 8px 12px;background:rgba(22,24,28,.94);color:var(--uifg);font-size:14px;transition:opacity .4s}
+  padding:8px 34px 13px 12px;background:rgba(22,24,28,.94);color:var(--uifg);font-size:14px;transition:opacity .4s}
 body.idle #bar{opacity:0;pointer-events:none}
 body.idle{cursor:none}
 #bar input[type=text]{flex:1 1 220px;min-width:140px;background:var(--ui2);border:1px solid #3a3d44;
@@ -52,7 +52,10 @@ body.idle{cursor:none}
 #status[data-s=auth],#status[data-s=error]{border-color:#c62828;color:#ffab91}
 #title{color:var(--muted);max-width:22ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-#mic{position:fixed;right:10px;bottom:10px;width:12px;height:12px;border-radius:50%;background:#444;z-index:6}
+#progress{position:fixed;left:0;right:0;bottom:0;height:5px;z-index:6;pointer-events:none;
+  background:color-mix(in srgb,var(--fg) 15%,transparent)}
+#progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+#mic{position:fixed;right:10px;bottom:14px;width:12px;height:12px;border-radius:50%;background:#444;z-index:6}
 #mic[data-s=on]{background:#2e7d32}
 #mic[data-s=err]{background:#c62828}
 
@@ -90,6 +93,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 <div id="stage"><div id="script"></div></div>
 <div id="marker"></div>
 <div id="mic" title="Microphone"></div>
+<div id="progress"><i id="prog"></i></div>
 
 <div id="empty"><div>
   <b>Paste a Google Doc link below and press Open</b>, or use <b>Paste text</b> to try it without Google.<br><br>
@@ -141,7 +145,8 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <kbd>F</kbd> full screen on / off (<kbd>Esc</kbd> also exits)<br>
   <kbd>Click</kbd> a word to jump there<br>
   <kbd>Double-click</kbd> a paragraph to edit<br>
-  <kbd>Enter</kbd> finish edit, <kbd>Esc</kbd> cancel edit<br>
+  While editing: <kbd>Enter</kbd> new paragraph, <kbd>Backspace</kbd> at the start of a paragraph joins it to the one above,
+  arrow keys or a click move between paragraphs, <kbd>Esc</kbd> finishes<br>
   <kbd>↑</kbd> <kbd>↓</kbd> back / forward a few words<br>
   <kbd>PgUp</kbd> <kbd>PgDn</kbd> previous / next paragraph<br>
   <kbd>Home</kbd> back to the top<br>
@@ -195,8 +200,9 @@ function applySettings(){
 }
 
 /* ---------- script model ---------- */
-// A paragraph: {el, text, styles, kind, bullet, base, doc, editing, tokEls, wStart, wCount}
-// base = the text as it stands in the Google Doc (null for a local script).
+// A paragraph: {el, text, styles, kind, bullet, base, doc, editing, deleted, tokEls, wStart, wCount}
+// base = the text as it stands in the Google Doc (null for a local script, or for a paragraph not yet in the doc).
+// deleted = removed here but still in the doc until the next save; kept in the list to remember where it was.
 let paras = [];
 let T = [];        // display tokens: {p, el}
 let W = [];        // matchable words: {n, t}  (t = index into T)
@@ -245,7 +251,8 @@ function reindex(){
   const atEnd = W.length > 0 && pos >= W.length;
   T = []; W = [];
   for (const p of paras){
-    p.wStart = W.length;
+    p.wStart = W.length; p.wCount = 0;
+    if (p.deleted) continue;
     const toks = p.text.match(/\S+/g) || [];
     toks.forEach((tok, k) => {
       const ti = T.length;
@@ -263,6 +270,7 @@ function tokenPos(){ return pos < W.length ? W[pos].t : T.length; }
 function paint(){
   const tp = tokenPos();
   for (let i = 0; i < T.length; i++) if (T[i].el) T[i].el.classList.toggle('done', i < tp);
+  $('prog').style.width = (W.length ? pos / W.length * 100 : 0) + '%';
   retarget();
 }
 
@@ -449,8 +457,9 @@ function updateListenUi(){
 }
 
 /* ---------- editing ---------- */
-let editing = null, idleSave = 0;
-const readEl = el => el.textContent.replace(/[\r\n\u000b]+/g, ' ').replace(/ /g, ' ');
+let editing = null, idleSave = 0, syncTimer = 0, pendingHop = null;
+const readEl = el => el.textContent.replace(/[\r\n\u000b ]/g, ' ');
+const live = () => paras.filter(p => !p.deleted);
 function restyle(oldT, oldS, newT){
   let pre = 0; const mn = Math.min(oldT.length, newT.length);
   while (pre < mn && oldT[pre] === newT[pre]) pre++;
@@ -462,16 +471,35 @@ function restyle(oldT, oldS, newT){
   s.set(oldS.subarray(oldT.length - suf), newT.length - suf);
   return s;
 }
-function enterEdit(p, x, y){
+// Selection start and end as character offsets into the paragraph's text.
+function selOffsets(el){
+  const sel = getSelection();
+  if (!sel.rangeCount || !el.contains(sel.anchorNode)) return null;
+  const g = sel.getRangeAt(0), r = document.createRange();
+  r.selectNodeContents(el); r.setEnd(g.startContainer, g.startOffset);
+  const a = r.toString().length;
+  return [a, a + g.toString().length];
+}
+function setCaret(el, off){
+  const sel = getSelection(), r = document.createRange(), walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let n, placed = false;
+  while ((n = walker.nextNode())){ if (off <= n.length){ r.setStart(n, off); placed = true; break; } off -= n.length; }
+  if (!placed) r.selectNodeContents(el);
+  r.collapse(placed);
+  sel.removeAllRanges(); sel.addRange(r);
+}
+// Start editing p with the caret at a text offset, or at a screen point when off is omitted.
+function enterEdit(p, x, y, off){
   if (editing === p) return;
   if (editing) commitEdit(true);
-  editing = p; p.editing = true; p.editStart = p.text; p.editStartStyles = p.styles;
+  editing = p; p.editing = true;
   const el = p.el;
-  el.textContent = p.text; el.classList.add('editing');
+  el.textContent = p.text; el.classList.add('editing'); el.classList.remove('empty');
   try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
   el.spellcheck = false;
   reindex();
   el.focus({ preventScroll:true });
+  if (off != null){ setCaret(el, off); return; }
   let range = null;
   if (document.caretRangeFromPoint) range = document.caretRangeFromPoint(x, y);
   else if (document.caretPositionFromPoint){
@@ -481,18 +509,17 @@ function enterEdit(p, x, y){
   if (range && el.contains(range.startContainer)){
     range.collapse(true);
     const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
-  }
+  } else setCaret(el, p.text.length);
 }
 function absorbEdit(p){
   const t = readEl(p.el);
   if (t !== p.text){ p.styles = restyle(p.text, p.styles, t); p.text = t; return true; }
   return false;
 }
-function commitEdit(final, cancel){
+function commitEdit(final){
   const p = editing; if (!p) return;
   clearTimeout(idleSave);
-  if (cancel){ p.text = p.editStart; p.styles = p.editStartStyles; }
-  else absorbEdit(p);
+  absorbEdit(p);
   if (final){
     editing = null; p.editing = false;
     p.el.contentEditable = 'false'; p.el.classList.remove('editing');
@@ -502,25 +529,101 @@ function commitEdit(final, cancel){
   afterChange();
 }
 function afterChange(){
-  if (docId) { if (paras.some(isDirty)) sync(false); else updateStatus(); }
-  else { store.set('local', paras.map(p => p.text)); updateStatus(); }
+  if (docId){
+    updateStatus(); clearTimeout(syncTimer);
+    if (paras.some(isDirty)) syncTimer = setTimeout(() => sync(false), 500);
+  } else { store.set('local', live().map(p => p.text)); updateStatus(); }
+}
+// Take a paragraph out of the script. One that exists in the doc stays in the list, marked deleted, until saved.
+function removePara(p){
+  p.el.remove();
+  if (docId && p.base != null) p.deleted = true; else paras.splice(paras.indexOf(p), 1);
+}
+// Replace characters [a, b) of the paragraph being edited with str. Each newline in str starts a new paragraph.
+function replaceRange(p, a, b, str){
+  const full = p.text.slice(0, a) + str + p.text.slice(b), st = new Uint8Array(full.length);
+  st.set(p.styles.subarray(0, a)); st.fill(p.styles[a ? a - 1 : 0] || 0, a, a + str.length); st.set(p.styles.subarray(b), a + str.length);
+  const caret = a + str.length;
+  let start = 0, cur = p, target = p, targetOff = caret;
+  for (let i = 0; i <= full.length; i++){
+    if (i < full.length && full[i] !== '\n') continue;
+    const text = full.slice(start, i), styles = st.slice(start, i);
+    if (cur === p && start === 0){ p.text = text; p.styles = styles; p.el.textContent = text; }
+    else {
+      const q = newPara(text, { styles, kind: p.kind === 'h' ? 'p' : p.kind, bullet: p.bullet });
+      paras.splice(paras.indexOf(cur) + 1, 0, q); cur.el.after(q.el); cur = q;
+    }
+    if (caret >= start && caret <= i){ target = cur; targetOff = caret - start; }
+    start = i + 1;
+  }
+  if (target === p){ setCaret(p.el, targetOff); reindex(); afterChange(); }
+  else enterEdit(target, 0, 0, targetOff);
+}
+function mergeInto(keep, gone, focusOff){
+  const off = keep.text.length, st = new Uint8Array(off + gone.text.length);
+  st.set(keep.styles); st.set(gone.styles, off);
+  keep.text += gone.text; keep.styles = st;
+  if (editing === gone){ editing = null; gone.editing = false; clearTimeout(idleSave); }
+  removePara(gone);
+  if (editing === keep){ keep.el.textContent = keep.text; setCaret(keep.el, focusOff == null ? off : focusOff); reindex(); afterChange(); }
+  else { renderPara(keep); enterEdit(keep, 0, 0, off); afterChange(); }
+}
+function caretBox(el, off){
+  const sel = getSelection(), rects = sel.rangeCount ? sel.getRangeAt(0).getClientRects() : [];
+  if (rects.length) return rects[0];
+  const er = el.getBoundingClientRect(), lh = parseFloat(getComputedStyle(el).lineHeight) || 40;
+  return off === 0 ? { top: er.top, bottom: er.top + lh, left: er.left } : { top: er.bottom - lh, bottom: er.bottom, left: er.right };
 }
 scriptEl.addEventListener('dblclick', e => {
   const el = e.target.closest('.para'); if (!el || el._p.editing) return;
   e.preventDefault(); enterEdit(el._p, e.clientX, e.clientY);
 });
+scriptEl.addEventListener('mousedown', e => {
+  const el = e.target.closest('.para');
+  pendingHop = editing && el && el._p !== editing ? el._p : null;   // while editing, one click moves to another paragraph
+});
 scriptEl.addEventListener('click', e => {
+  if (pendingHop){
+    const p = pendingHop; pendingHop = null;
+    if (!p.deleted && paras.includes(p)) enterEdit(p, e.clientX, e.clientY);
+    return;
+  }
   const s = e.target.closest('.w'); if (!s || editing) return;
-  const p = s._p, ti = T.findIndex(t => t.el === s);
+  const ti = T.findIndex(t => t.el === s);
   if (ti < 0) return;
   let w = W.findIndex(x => x.t >= ti); if (w < 0) w = W.length;
   setPos(w, true);
 });
 scriptEl.addEventListener('keydown', e => {
   if (!editing) return;
-  if (e.key === 'Enter'){ e.preventDefault(); commitEdit(true); }
-  else if (e.key === 'Escape'){ e.preventDefault(); commitEdit(true, true); }
   e.stopPropagation();
+  const p = editing, el = p.el;
+  if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))){ e.preventDefault(); commitEdit(true); el.blur(); return; }
+  if (e.isComposing) return;
+  const so = selOffsets(el); if (!so) return;
+  if (e.key === 'Enter'){
+    e.preventDefault(); absorbEdit(p);
+    if (so[1] === 0 && p.text){          // at the very start: open an empty paragraph above and stay put
+      const q = newPara('', { bullet:p.bullet });
+      paras.splice(paras.indexOf(p), 0, q); p.el.before(q.el); reindex(); afterChange();
+    } else replaceRange(p, so[0], so[1], '\n');
+    return;
+  }
+  if (so[0] !== so[1] || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+  const off = so[0], len = readEl(el).length, L = live(), i = L.indexOf(p), prev = L[i-1], next = L[i+1];
+  if (e.key === 'Backspace' && off === 0 && prev){ e.preventDefault(); absorbEdit(p); mergeInto(prev, p); }
+  else if (e.key === 'Backspace' && off === 0 && !len && next){ e.preventDefault(); editing = null; p.editing = false; removePara(p); enterEdit(next, 0, 0, 0); afterChange(); }
+  else if (e.key === 'Delete' && off === len && next){ e.preventDefault(); absorbEdit(p); mergeInto(p, next, off); }
+  else if (e.key === 'ArrowLeft' && off === 0 && prev){ e.preventDefault(); enterEdit(prev, 0, 0, prev.text.length); }
+  else if (e.key === 'ArrowRight' && off === len && next){ e.preventDefault(); enterEdit(next, 0, 0, 0); }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown'){
+    const lh = parseFloat(getComputedStyle(el).lineHeight) || 40, c = caretBox(el, off), er = el.getBoundingClientRect();
+    if (e.key === 'ArrowUp' && prev && c.top - er.top < lh * 0.6){
+      e.preventDefault(); enterEdit(prev, c.left, prev.el.getBoundingClientRect().bottom - lh * 0.4);
+    } else if (e.key === 'ArrowDown' && next && er.bottom - c.bottom < lh * 0.6){
+      e.preventDefault(); enterEdit(next, c.left, next.el.getBoundingClientRect().top + lh * 0.4);
+    }
+  }
 });
 scriptEl.addEventListener('beforeinput', e => {
   if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') e.preventDefault();
@@ -528,8 +631,9 @@ scriptEl.addEventListener('beforeinput', e => {
 scriptEl.addEventListener('paste', e => {
   if (!editing) return;
   e.preventDefault();
-  const t = (e.clipboardData.getData('text/plain') || '').replace(/\s*[\r\n]+\s*/g, ' ');
-  document.execCommand('insertText', false, t);
+  const t = (e.clipboardData.getData('text/plain') || '').replace(/\r/g, '').replace(/[ \t]*\n\s*/g, '\n').replace(/[\u000b ]/g, ' ');
+  const so = selOffsets(editing.el); if (!so || !t) return;
+  absorbEdit(editing); replaceRange(editing, so[0], so[1], t);
 });
 scriptEl.addEventListener('input', () => {
   if (!editing) return;
@@ -577,7 +681,8 @@ async function api(path, body, interactive){
 function parseDoc(d){
   const out = [];
   (function walk(content){
-    for (const el of content || []){
+    const list = content || [];
+    list.forEach((el, k) => {
       if (el.table){ for (const row of el.table.tableRows || []) for (const cell of row.tableCells || []) walk(cell.content); }
       else if (el.paragraph){
         let text = ''; const idx = [], st = [];
@@ -585,16 +690,17 @@ function parseDoc(d){
           if (!pe.textRun || !pe.textRun.content) continue;
           const c = pe.textRun.content, ts = pe.textRun.textStyle || {};
           const f = (ts.bold ? 1 : 0) | (ts.italic ? 2 : 0) | (ts.underline && !ts.link ? 4 : 0);
-          for (let k = 0; k < c.length; k++){ idx.push((pe.startIndex || 0) + k); st.push(f); }
+          for (let i = 0; i < c.length; i++){ idx.push((pe.startIndex || 0) + i); st.push(f); }
           text += c;
         }
-        if (!text.endsWith('\n')) continue;
+        if (!text.endsWith('\n')) return;
         text = text.slice(0, -1).replace(/\u000b/g, ' ');
         const type = (el.paragraph.paragraphStyle || {}).namedStyleType || '';
-        out.push({ text, styles: Uint8Array.from(st.slice(0, text.length)), doc:{ idx },
+        out.push({ text, styles: Uint8Array.from(st.slice(0, text.length)),
+          doc:{ idx, prevPara: !!(list[k-1] && list[k-1].paragraph), nextPara: !!(list[k+1] && list[k+1].paragraph) },
           kind: /^(TITLE|SUBTITLE|HEADING)/.test(type) ? 'h' : 'p', bullet: !!el.paragraph.bullet });
       }
-    }
+    });
   })(d.body && d.body.content);
   return out;
 }
@@ -617,33 +723,43 @@ function align(a, b){
   }
   return pairs.concat(tail.reverse());
 }
-const isDirty = p => p.base != null && p.text !== p.base;
+const isDirty = p => docId != null && (p.deleted || p.base == null || p.text !== p.base);
 const sameArr = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 let conflicts = [];
-// Bring the on-screen script in line with a fresh copy of the doc, keeping unsaved local edits.
-function reconcile(F){
-  const pairs = align(paras.map(p => p.base), F.map(f => f.text));
-  const keep = new Map(pairs.map(([i, j]) => [j, paras[i]]));
-  const kept = new Set(keep.values());
-  for (const p of paras) if (!kept.has(p)){
-    if (isDirty(p) || p.editing) conflicts.push({ text: p.editing ? readEl(p.el) : p.text, why:'This paragraph was changed or removed in Google Docs.' });
-    if (editing === p){ editing = null; clearTimeout(idleSave); }
-    p.el.remove();
+function mountOrder(){
+  let ref = scriptEl.firstChild;
+  for (const p of paras){
+    if (p.deleted) continue;
+    if (p.el === ref) ref = ref.nextSibling; else scriptEl.insertBefore(p.el, ref);
   }
-  const next = F.map((f, j) => {
-    const p = keep.get(j);
-    if (!p) return newPara(f.text, { styles:f.styles, kind:f.kind, bullet:f.bullet, base:f.text, doc:f.doc });
-    p.doc = f.doc;
-    if (!p.editing && !isDirty(p) && (p.kind !== f.kind || p.bullet !== f.bullet || !sameArr(p.styles, f.styles))){
+  $('empty').style.display = paras.length ? 'none' : '';
+}
+// Bring the on-screen script in line with a fresh copy of the doc, keeping unsaved local changes.
+function reconcile(F){
+  const backed = paras.filter(p => p.base != null);
+  const match = new Map(align(backed.map(p => p.base), F.map(f => f.text)).map(([i, j]) => [backed[i], j]));
+  const fresh = f => newPara(f.text, { styles:f.styles, kind:f.kind, bullet:f.bullet, base:f.text, doc:f.doc });
+  const next = []; let fj = 0;
+  for (const p of paras){
+    if (p.base == null){ next.push(p); continue; }          // added here, not in the doc yet
+    const j = match.get(p);
+    if (j == null){                                         // changed or removed in Google Docs
+      if (p.deleted) continue;
+      if (p.text !== p.base || p.editing) conflicts.push({ text: p.editing ? readEl(p.el) : p.text, why:'This paragraph was changed or removed in Google Docs.' });
+      if (editing === p){ editing = null; clearTimeout(idleSave); }
+      p.el.remove(); continue;
+    }
+    while (fj < j) next.push(fresh(F[fj++]));
+    fj = j + 1;
+    const f = F[j]; p.doc = f.doc;
+    if (!p.deleted && !p.editing && p.text === p.base && (p.kind !== f.kind || p.bullet !== f.bullet || !sameArr(p.styles, f.styles))){
       p.kind = f.kind; p.bullet = f.bullet; p.styles = f.styles; renderPara(p);
     }
-    return p;
-  });
-  let ref = scriptEl.firstChild;
-  for (const p of next){ if (p.el === ref) ref = ref.nextSibling; else scriptEl.insertBefore(p.el, ref); }
+    next.push(p);
+  }
+  while (fj < F.length) next.push(fresh(F[fj++]));
   paras = next;
-  $('empty').style.display = paras.length ? 'none' : '';
-  reindex(); showConflicts();
+  mountOrder(); reindex(); showConflicts();
 }
 // Smallest replacement that turns p.base into `text`, as Docs API requests.
 function buildEdit(p, text){
@@ -656,13 +772,74 @@ function buildEdit(p, text){
   const idx = p.doc.idx, start = idx[pre], end = idx[a.length - suf];
   if (start == null || end == null || end - start !== a.length - suf - pre) return null;  // image, footnote etc. in the way
   const reqs = [], ins = b.slice(pre, b.length - suf);
-  if (end > start) reqs.push({ deleteContentRange:{ range:{ startIndex:start, endIndex:end } } });
+  if (end > start) reqs.push(delReq(start, end));
   if (ins) reqs.push({ insertText:{ location:{ index:start }, text:ins } });
   return { start, reqs };
+}
+const delReq = (startIndex, endIndex) => ({ deleteContentRange:{ range:{ startIndex, endIndex } } });
+const nlIndex = p => p.doc.idx[p.base.length];                 // where the paragraph's closing newline sits in the doc
+const plainPara = p => nlIndex(p) - p.doc.idx[0] === p.base.length;
+// Turn every unsaved change into Docs API requests. Call straight after reconcile(), so doc indexes are fresh.
+function planChanges(){
+  let remount = false;
+  // A deleted paragraph next to a new one is treated as that paragraph rewritten.
+  for (let i = 0; i < paras.length; i++){
+    const t = paras[i]; if (!t.deleted) continue;
+    const n = [paras[i+1], paras[i-1]].find(x => x && !x.deleted && x.base == null);
+    if (!n) continue;
+    n.base = t.base; n.doc = t.doc;
+    if (!n.editing && (n.kind !== t.kind || n.bullet !== t.bullet)){ n.kind = t.kind; n.bullet = t.bullet; renderPara(n); }
+    paras.splice(i, 1); i--;
+  }
+  const groups = [], restore = (q, text) => { q.deleted = false; q.styles = restyle(q.text, q.styles, text); q.text = text; renderPara(q); remount = true; };
+  for (let i = 0; i < paras.length; i++){
+    const p = paras[i];
+    if (p.deleted){
+      let k = i;
+      while (paras[k+1] && paras[k+1].deleted && paras[k].doc.nextPara && paras[k+1].doc.idx[0] === nlIndex(paras[k]) + 1) k++;
+      const run = paras.slice(i, k + 1), first = run[0], last = run[run.length - 1];
+      const drop = () => { paras = paras.filter(q => !run.includes(q)); };
+      if (!run.every(plainPara)){
+        for (const q of run){ conflicts.push({ text:'(paragraph removed) ' + q.base, why:'This paragraph holds an image, footnote or similar item, so remove it in Google Docs.' }); restore(q, q.base); }
+      } else if (last.doc.nextPara) groups.push({ start:first.doc.idx[0], prio:2, reqs:[delReq(first.doc.idx[0], nlIndex(last) + 1)], ok:drop });
+      else if (first.doc.prevPara) groups.push({ start:first.doc.idx[0] - 1, prio:0, reqs:[delReq(first.doc.idx[0] - 1, nlIndex(last))], ok:drop });
+      else { for (const q of run) restore(q, ''); i--; continue; }   // only paragraph in its section or table cell: empty it instead
+      i = k; continue;
+    }
+    if (p.base == null){
+      let k = i; while (paras[k+1] && !paras[k+1].deleted && paras[k+1].base == null) k++;
+      const run = paras.slice(i, k + 1), texts = run.map(q => q.text), before = paras[i-1], after = paras[k+1];
+      const ok = () => run.forEach((q, n) => { q.base = texts[n]; });
+      if (before){
+        const index = nlIndex(before), text = '\n' + texts.join('\n'), reqs = [{ insertText:{ location:{ index }, text } }];
+        if (before.kind === 'h') reqs.push({ updateParagraphStyle:{ range:{ startIndex:index + 1, endIndex:index + text.length + 1 },
+          paragraphStyle:{ namedStyleType:'NORMAL_TEXT' }, fields:'namedStyleType' } });
+        groups.push({ start:index, prio:1, reqs, ok });
+      } else if (after){
+        const index = after.doc.idx[0];
+        groups.push({ start:index, prio:3, reqs:[{ insertText:{ location:{ index }, text:texts.join('\n') + '\n' } }], ok });
+      }
+      i = k; continue;
+    }
+    if (p.text === p.base) continue;
+    const text = p.text, e = buildEdit(p, text);
+    if (!e){
+      if (p.editing) continue;
+      conflicts.push({ text, why:'This edit crosses an image, footnote or similar item, so it has to be made in Google Docs.' });
+      restore(p, p.base); continue;
+    }
+    groups.push({ start:e.start, prio:2, reqs:e.reqs, ok:() => { p.base = text; } });
+  }
+  if (remount){ mountOrder(); reindex(); }
+  if (conflicts.length) showConflicts();
+  // Apply from the end of the doc backwards so earlier indexes stay valid; prio settles ties at one index.
+  groups.sort((x, y) => y.start - x.start || x.prio - y.prio);
+  return groups;
 }
 async function sync(interactive){
   if (!docId) return;
   if (syncing){ syncAgain = true; return; }
+  clearTimeout(syncTimer);
   syncing = true; syncError = ''; updateStatus();
   try {
     let done = false, lastErr = null;
@@ -670,25 +847,13 @@ async function sync(interactive){
       const d = await api(docId, null, interactive);
       docTitle = d.title || docTitle;
       reconcile(parseDoc(d));
-      const edits = [];
-      for (const p of paras.filter(isDirty)){
-        const e = buildEdit(p, p.text);
-        if (!e){
-          if (p.editing) continue;
-          conflicts.push({ text:p.text, why:'This edit crosses an image, footnote or similar item, so it has to be made in Google Docs.' });
-          p.styles = restyle(p.text, p.styles, p.base); p.text = p.base; renderPara(p);
-          continue;
-        }
-        edits.push(Object.assign(e, { p, text:p.text }));
-      }
-      if (conflicts.length){ reindex(); showConflicts(); }
-      if (!edits.length){ done = true; break; }
-      edits.sort((x, y) => y.start - x.start);
-      const body = { requests: edits.flatMap(e => e.reqs) };
+      const groups = planChanges();
+      if (!groups.length){ done = true; break; }
+      const body = { requests: groups.flatMap(g => g.reqs) };
       if (d.revisionId) body.writeControl = { requiredRevisionId: d.revisionId };
       try { await api(docId + ':batchUpdate', body, interactive); }
       catch (e){ if (e.status === 400){ lastErr = e; continue; } throw e; }   // doc changed under us: re-read and retry
-      for (const e of edits) e.p.base = e.text;
+      for (const g of groups) g.ok();
       done = true;
     }
     if (!done) throw lastErr || new Error('Could not save');
@@ -697,7 +862,7 @@ async function sync(interactive){
     if (e instanceof AuthNeeded) authNeeded = true; else { syncError = e.message || String(e); toast('Save failed: ' + syncError); }
   } finally {
     syncing = false;
-    if (syncAgain){ syncAgain = false; sync(false); }
+    if (syncAgain || (!syncError && !authNeeded && paras.some(isDirty))){ syncAgain = false; clearTimeout(syncTimer); syncTimer = setTimeout(() => sync(false), 300); }
     updateStatus();
   }
 }
@@ -709,7 +874,8 @@ async function openDoc(){
   if (paras.some(isDirty) && !confirm('There are unsaved edits. Open a different doc anyway?')) return;
   try {
     const d = await api(m[1], null, true);
-    if (editing) commitEdit(true, true);
+    if (editing){ editing.editing = false; editing = null; clearTimeout(idleSave); }
+    clearTimeout(syncTimer);
     docId = m[1]; docTitle = d.title || '';
     paras = parseDoc(d).map(f => newPara(f.text, { styles:f.styles, kind:f.kind, bullet:f.bullet, base:f.text, doc:f.doc }));
     T = []; W = []; pos = 0; conflicts = []; syncError = '';
@@ -720,7 +886,8 @@ async function openDoc(){
   } catch (e){ toast('Could not open the doc: ' + (e.message || e)); }
 }
 function loadLocal(text){
-  if (editing) commitEdit(true, true);
+  if (editing){ editing.editing = false; editing = null; clearTimeout(idleSave); }
+  clearTimeout(syncTimer);
   docId = null; docTitle = '';
   paras = text.replace(/\r/g, '').split('\n').map(t => newPara(t));
   T = []; W = []; pos = 0; conflicts = [];
@@ -769,7 +936,7 @@ function showConflicts(){
 }
 $('open').onclick = openDoc;
 $('url').addEventListener('keydown', e => { if (e.key === 'Enter') openDoc(); });
-$('paste').onclick = () => { $('pasteText').value = docId ? '' : paras.map(p => p.text).join('\n'); $('pasteDlg').showModal(); };
+$('paste').onclick = () => { $('pasteText').value = docId ? '' : live().map(p => p.text).join('\n'); $('pasteDlg').showModal(); };
 $('pasteCancel').onclick = () => $('pasteDlg').close();
 $('pasteOk').onclick = () => {
   if (paras.some(isDirty) && !confirm('There are unsaved edits to the Google Doc. Replace the script anyway?')) return;
@@ -795,7 +962,7 @@ $('full').onclick = toggleFull;
 $('gear').onclick = () => $('panel').classList.toggle('open');
 $('closePanel').onclick = () => $('panel').classList.remove('open');
 $('status').onclick = () => { if (docId) sync(true); };
-$('copyAll').onclick = () => navigator.clipboard.writeText(paras.map(p => p.text).join('\n')).then(() => toast('Script copied.'));
+$('copyAll').onclick = () => navigator.clipboard.writeText(live().map(p => p.text).join('\n')).then(() => toast('Script copied.'));
 for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line']])
   $(id).oninput = e => { settings[key] = +e.target.value; applySettings(); };
 $('sDim').onchange = e => { settings.dim = e.target.checked; applySettings(); };
@@ -852,7 +1019,7 @@ updateStatus();
 requestAnimationFrame(frame);
 
 // Hooks for testing without a microphone.
-window.tp = { results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: paras.map(p => p.text), target }), sync };
+window.tp = { results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: live().map(p => p.text), target }), sync };
 </script>
 </body>
 </html>
