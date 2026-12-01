@@ -136,7 +136,8 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <label><input type="checkbox" id="sDim"> Dim words already spoken</label>
   <label><input type="checkbox" id="sLight"> Black text on white background</label>
   <label><input type="checkbox" id="sBack"> Saying "back" or "go back" re-reads the sentence</label>
-  <label><input type="checkbox" id="sAuto"> After a stumble and a pause, go back to the start of the sentence</label>
+  <label><input type="checkbox" id="sAuto"> After a stumble and a pause, go back a few lines</label>
+  <label>Lines to go back <span id="vLines"></span></label><input type="range" id="sLines" min="1" max="6" step="1">
   <label>Pause before going back <span id="vPause"></span></label><input type="range" id="sPause" min="1" max="6" step="0.5">
 
   <h3>Google Docs link</h3>
@@ -155,7 +156,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <h3>Controls</h3>
   <p><kbd>Space</kbd> start / stop listening<br>
   Say <b>"back"</b>, <b>"go back"</b> or <b>"back up"</b> to return to the start of the sentence (again for the one before)<br>
-  A stumble followed by a pause does the same on its own<br>
+  A stumble followed by a pause steps back a few lines on its own, without passing the start of the sentence<br>
   <kbd>Cmd</kbd>+<kbd>F</kbd> find a word or phrase and jump to it (<kbd>Enter</kbd> next, <kbd>Shift</kbd>+<kbd>Enter</kbd> previous)<br>
   <kbd>F</kbd> full screen on / off (<kbd>Esc</kbd> also exits)<br>
   <kbd>Click</kbd> anywhere in the script to edit there<br>
@@ -199,7 +200,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem('tp.'+k, JSON.stringify(v)); }catch{} }
 };
 const settings = Object.assign(
-  { size:64, width:88, read:20, line:135, lang:navigator.language || 'en-US', dim:true, light:false, backCmd:true, autoBack:true, backPause:2, glide:600, clientId:'' },
+  { size:64, width:88, read:20, line:135, lang:navigator.language || 'en-US', dim:true, light:false, backCmd:true, autoBack:true, backPause:2, backLines:2, glide:600, clientId:'' },
   store.get('settings', {}));
 // Built-in OAuth client ID, used whenever none has been typed into Settings on this browser.
 const DEFAULT_CLIENT_ID = '629193193557-v9kq4fmf5l27lnckbl047u9tvr91bvva.apps.googleusercontent.com';
@@ -217,7 +218,8 @@ function applySettings(){
   $('sRead').value = settings.read; $('vRead').textContent = settings.read + '%';
   $('sLine').value = settings.line; $('vLine').textContent = (settings.line/100).toFixed(2);
   $('sGlide').value = settings.glide; $('vGlide').textContent = settings.glide <= 250 ? 'fast' : settings.glide <= 700 ? 'medium' : settings.glide <= 1200 ? 'slow' : 'very slow';
-  $('sAuto').checked = !!settings.autoBack; $('sPause').value = settings.backPause; $('vPause').textContent = settings.backPause + ' s';
+  $('sAuto').checked = !!settings.autoBack; $('sLines').value = settings.backLines; $('vLines').textContent = settings.backLines;
+  $('sPause').value = settings.backPause; $('vPause').textContent = settings.backPause + ' s';
   $('sLang').value = settings.lang; $('sDim').checked = settings.dim; $('sLight').checked = !!settings.light; $('sBack').checked = !!settings.backCmd; $('sClient').value = settings.clientId;
   store.set('settings', settings);
   retarget();
@@ -434,7 +436,20 @@ function checkStumble(){
     if (pos + 2 >= W.length || sentenceStart(pos + 2) !== s) return;
   } else if (quiet < settings.backPause) return;
   armed = false; stray = 0;
-  markJump(); setPos(s, false);
+  markJump(); setPos(linesBack(settings.backLines || 2, s), false);
+}
+// Word index at the start of the line n lines above the current one, never earlier than word index `floor`.
+function linesBack(n, floor){
+  let ti = W[Math.min(pos, W.length - 1)].t, changes = 0;
+  const floorT = W[floor].t, topOf = i => Math.round(tokEl(T[i]).getBoundingClientRect().top);
+  let top = topOf(ti);
+  while (ti > floorT){
+    const t2 = topOf(ti - 1);
+    if (Math.abs(t2 - top) > 2){ if (changes === n) break; changes++; top = t2; }
+    ti--;
+  }
+  const w = W.findIndex(x => x.t >= ti);
+  return w < 0 ? floor : Math.max(w, floor);
 }
 setInterval(checkStumble, 200);
 function processResults(results){
@@ -1053,7 +1068,7 @@ $('gear').onclick = () => $('panel').classList.toggle('open');
 $('closePanel').onclick = () => $('panel').classList.remove('open');
 $('status').onclick = () => { if (docId) sync(true); };
 $('copyAll').onclick = () => navigator.clipboard.writeText(live().map(p => p.text).join('\n')).then(() => toast('Script copied.'));
-for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line'],['sGlide','glide'],['sPause','backPause']])
+for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line'],['sGlide','glide'],['sPause','backPause'],['sLines','backLines']])
   $(id).oninput = e => { settings[key] = +e.target.value; applySettings(); };
 $('sDim').onchange = e => { settings.dim = e.target.checked; applySettings(); };
 $('sAuto').onchange = e => { settings.autoBack = e.target.checked; applySettings(); };

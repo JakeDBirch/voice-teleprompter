@@ -32,7 +32,8 @@ After that, paste a Google Doc link into the bar and press **Open**. The first t
 | Full screen | **Full screen** or `F` (`Esc` exits) |
 | Jump to a word | `Option`+click it (`Alt`+click on Windows) |
 | Find a word or phrase and jump to it | **Find** or `Cmd`+`F`, then `Enter` for the next match, `Shift`+`Enter` for the previous, `Esc` to close |
-| Re-read a sentence | Say "back", "go back" or "back up" (say it again for the sentence before). A stumble followed by a pause does this automatically |
+| Re-read a sentence | Say "back", "go back" or "back up" (say it again for the sentence before) |
+| Recover from a stumble | Automatic: a stumble followed by a pause steps back a couple of lines, never past the start of the sentence |
 | Edit the script | Click anywhere in the text and type. `Esc` or a click outside the text finishes |
 | Add a paragraph | While editing, press `Enter` (splits at the cursor) |
 | Remove or join paragraphs | While editing, `Backspace` at the start of a paragraph joins it to the one above; `Delete` at the end joins the one below |
