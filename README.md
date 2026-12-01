@@ -29,6 +29,7 @@ After that, paste a Google Doc link into the bar and press **Open**. The first t
 | Action | How |
 | --- | --- |
 | Start or stop voice tracking | **Start listening** or `Space` |
+| Freeze the script in place | **Pause** or `Tab`, also while editing. Press again to resume |
 | Full screen | **Full screen** or `F` (`Esc` exits) |
 | Jump to a word | `Option`+click it (`Alt`+click on Windows) |
 | Find a word or phrase and jump to it | **Find** or `Cmd`+`F`, then `Enter` for the next match, `Shift`+`Enter` for the previous, `Esc` to close |

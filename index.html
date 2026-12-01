@@ -59,6 +59,10 @@ body.idle,body.idle *{cursor:none}
 #progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
 #mic{position:fixed;right:10px;bottom:14px;width:12px;height:12px;border-radius:50%;background:#444;z-index:6}
 #mic[data-s=on]{background:#2e7d32}
+body.paused #mic{background:#e0a800}
+#paused{position:fixed;top:10px;left:10px;z-index:7;display:none;background:var(--ui);color:#ffe082;border:1px solid #b08900;
+  border-radius:999px;padding:5px 12px;font-size:13px}
+body.paused #paused{display:block}
 #mic[data-s=err]{background:#c62828}
 
 #panel{position:fixed;top:0;right:0;bottom:0;width:min(380px,100vw);z-index:6;background:var(--ui);color:var(--uifg);
@@ -114,6 +118,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <button class="btn primary" id="open">Open</button>
   <button class="btn" id="paste">Paste text</button>
   <button class="btn" id="listen">Start listening</button>
+  <button class="btn" id="pauseBtn" title="Freeze tracking and scrolling (Tab)">Pause</button>
   <button class="btn" id="smaller" title="Smaller text">A−</button>
   <button class="btn" id="bigger" title="Bigger text">A+</button>
   <button class="btn" id="findBtn" title="Find in script (Cmd+F)">Find</button>
@@ -155,6 +160,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 
   <h3>Controls</h3>
   <p><kbd>Space</kbd> start / stop listening<br>
+  <kbd>Tab</kbd> pause / resume tracking and scrolling (works while editing too)<br>
   Say <b>"back"</b>, <b>"go back"</b> or <b>"back up"</b> to return to the start of the sentence (again for the one before)<br>
   A stumble followed by a pause steps back a few lines on its own, without passing the start of the sentence<br>
   <kbd>Cmd</kbd>+<kbd>F</kbd> find a word or phrase and jump to it (<kbd>Enter</kbd> next, <kbd>Shift</kbd>+<kbd>Enter</kbd> previous)<br>
@@ -184,6 +190,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <button class="btn" id="findNext" title="Next (Enter)">&darr;</button>
   <button class="btn" id="findX" title="Close (Esc)">&times;</button>
 </div>
+<div id="paused">Paused &middot; Tab to resume</div>
 <div id="conflicts"></div>
 <div id="toast"></div>
 
@@ -301,7 +308,7 @@ function paint(){
 }
 
 /* ---------- scrolling ---------- */
-let target = 0, cur = 0, manual = false, manualTimer = 0, lastFrame = 0;
+let target = 0, cur = 0, manual = false, manualTimer = 0, lastFrame = 0, paused = false, seeking = false;
 const readPx = () => stage.clientHeight * settings.read / 100;
 const tokEl = t => t.el && t.el.isConnected ? t.el : t.p.el;   // a word being retyped may have lost its element
 function retarget(){
@@ -314,7 +321,8 @@ function frame(now){
   const dt = Math.min(100, now - (lastFrame || now)); lastFrame = now;
   const actual = stage.scrollTop;
   if (manual || Math.abs(actual - cur) > 2) cur = actual;
-  if (!manual && Math.abs(target - cur) > 0.5){
+  if (Math.abs(target - cur) <= 0.5) seeking = false;
+  if (!manual && (!paused || seeking) && Math.abs(target - cur) > 0.5){
     cur += (target - cur) * (1 - Math.exp(-dt / (settings.glide || 600)));
     stage.scrollTop = cur;
   }
@@ -324,7 +332,7 @@ function setPos(np, jumped){
   np = Math.max(0, Math.min(np, W.length));
   if (np === pos) return;
   pos = np; paint();
-  if (jumped) markJump();
+  if (jumped){ markJump(); seeking = true; }   // a deliberate jump scrolls even while paused
 }
 function posFromReadingLine(){
   if (!T.length) return;
@@ -340,6 +348,8 @@ function posFromReadingLine(){
   retarget();
 }
 stage.addEventListener('wheel', () => {
+  seeking = false;
+  if (paused) return;                 // while paused the wheel just looks around; the reading position stays put
   manual = true; clearTimeout(manualTimer);
   manualTimer = setTimeout(() => { manual = false; cur = stage.scrollTop; posFromReadingLine(); }, 300);
 }, { passive:true });
@@ -417,6 +427,7 @@ function goBackSentence(){
 // Stumble watch: words heard that did not move the position, followed by silence, mean the reader lost the line.
 let lastSpeech = 0, lastHeard = '', stray = 0, armed = false;
 function onResults(results){
+  if (paused){ lastResults = results; return; }
   const before = pos;
   processResults(results);
   const heard = Array.from(results).slice(-2).map(r => r[0].transcript).join(' | ');
@@ -427,7 +438,7 @@ function onResults(results){
   else stray++;
 }
 function checkStumble(){
-  if (!listening || !settings.autoBack || !armed || editing || pos >= W.length) return;
+  if (!listening || paused || !settings.autoBack || !armed || editing || pos >= W.length) return;
   const s = sentenceStart(pos);
   if (pos === s) return;                                   // between sentences, a pause is normal
   const quiet = (performance.now() - lastSpeech) / 1000;
@@ -1047,6 +1058,20 @@ $('findX').onclick = closeFind;
 window.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f'){ e.preventDefault(); e.stopPropagation(); openFind(); }
 }, true);
+// Pause freezes voice tracking and automatic scrolling without turning the microphone off.
+function togglePause(){
+  paused = !paused;
+  document.body.classList.toggle('paused', paused);
+  $('pauseBtn').textContent = paused ? 'Resume' : 'Pause';
+  $('pauseBtn').classList.toggle('on', paused);
+  if (!paused){ markJump(); lastSpeech = performance.now(); }   // ignore whatever was said while paused
+}
+$('pauseBtn').onclick = togglePause;
+window.addEventListener('keydown', e => {
+  if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  if (e.target.closest && e.target.closest('input,textarea,select,dialog,#panel,#bar,#find')) return;
+  e.preventDefault(); e.stopPropagation(); togglePause();
+}, true);
 $('listen').onclick = () => listening ? stopListening() : startListening();
 $('smaller').onclick = () => { settings.size = Math.max(24, settings.size - 4); applySettings(); };
 $('bigger').onclick = () => { settings.size = Math.min(180, settings.size + 4); applySettings(); };
@@ -1125,7 +1150,7 @@ updateStatus();
 requestAnimationFrame(frame);
 
 // Hooks for testing without a microphone.
-window.tp = { listening: v => { listening = v; }, seek: t => { const ti = T.findIndex(x => x.el && x.el.textContent === t), w = W.findIndex(x => x.t >= ti); if (w >= 0) setPos(w, true); }, results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: live().map(p => p.text), target }), sync };
+window.tp = { paused: () => paused, listening: v => { listening = v; }, seek: t => { const ti = T.findIndex(x => x.el && x.el.textContent === t), w = W.findIndex(x => x.t >= ti); if (w >= 0) setPos(w, true); }, results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: live().map(p => p.text), target }), sync };
 </script>
 </body>
 </html>
