@@ -31,7 +31,8 @@ After that, paste a Google Doc link into the bar and press **Open**. The first t
 | Start or stop voice tracking | **Start listening** or `Space` |
 | Full screen | **Full screen** or `F` (`Esc` exits) |
 | Jump to a word | `Option`+click it (`Alt`+click on Windows) |
-| Re-read a sentence | Say "back" or "go back" (say it again for the sentence before) |
+| Find a word or phrase and jump to it | **Find** or `Cmd`+`F`, then `Enter` for the next match, `Shift`+`Enter` for the previous, `Esc` to close |
+| Re-read a sentence | Say "back", "go back" or "back up" (say it again for the sentence before). A stumble followed by a pause does this automatically |
 | Edit the script | Click anywhere in the text and type. `Esc` or a click outside the text finishes |
 | Add a paragraph | While editing, press `Enter` (splits at the cursor) |
 | Remove or join paragraphs | While editing, `Backspace` at the start of a paragraph joins it to the one above; `Delete` at the end joins the one below |

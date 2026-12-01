@@ -82,6 +82,13 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 dialog textarea{width:100%;height:50vh;background:var(--ui2);border:1px solid #3a3d44;border-radius:6px;padding:10px}
 dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 
+#find{position:fixed;top:10px;right:10px;z-index:7;display:none;gap:6px;align-items:center;background:var(--ui);color:var(--uifg);
+  border:1px solid #3a3d44;border-radius:8px;padding:6px;font-size:14px}
+#find.open{display:flex}
+#find input{width:220px;background:var(--ui2);border:1px solid #3a3d44;border-radius:6px;padding:6px 9px}
+#find span{color:var(--muted);min-width:5.5em;text-align:center}
+#find .btn{padding:5px 9px}
+.w.hit{background:color-mix(in srgb,var(--accent) 45%,transparent);border-radius:4px;color:var(--fg)}
 #toast{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:7;background:var(--ui2);color:var(--uifg);
   border:1px solid #3a3d44;border-radius:8px;padding:10px 14px;font-size:14px;max-width:90vw;display:none}
 #conflicts{position:fixed;left:12px;right:12px;bottom:64px;z-index:7;background:#2a1512;color:var(--uifg);
@@ -109,6 +116,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <button class="btn" id="listen">Start listening</button>
   <button class="btn" id="smaller" title="Smaller text">A−</button>
   <button class="btn" id="bigger" title="Bigger text">A+</button>
+  <button class="btn" id="findBtn" title="Find in script (Cmd+F)">Find</button>
   <button class="btn" id="full" title="Full screen (F)">Full screen</button>
   <button class="btn" id="gear">Settings</button>
   <span id="title"></span>
@@ -121,12 +129,15 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <label>Text width <span id="vWidth"></span></label><input type="range" id="sWidth" min="25" max="100">
   <label>Reading line, from top <span id="vRead"></span></label><input type="range" id="sRead" min="0" max="60">
   <label>Line spacing <span id="vLine"></span></label><input type="range" id="sLine" min="100" max="200" step="5">
+  <label>Scrolling <span id="vGlide"></span></label><input type="range" id="sGlide" min="100" max="2000" step="50">
   <label>Speech language</label>
   <input type="text" id="sLang" list="langs" spellcheck="false">
   <datalist id="langs"><option>en-US<option>en-GB<option>en-AU<option>en-CA<option>es-ES<option>es-MX<option>fr-FR<option>de-DE<option>it-IT<option>pt-BR<option>nl-NL<option>ja-JP</datalist>
   <label><input type="checkbox" id="sDim"> Dim words already spoken</label>
   <label><input type="checkbox" id="sLight"> Black text on white background</label>
   <label><input type="checkbox" id="sBack"> Saying "back" or "go back" re-reads the sentence</label>
+  <label><input type="checkbox" id="sAuto"> After a stumble and a pause, go back to the start of the sentence</label>
+  <label>Pause before going back <span id="vPause"></span></label><input type="range" id="sPause" min="1" max="6" step="0.5">
 
   <h3>Google Docs link</h3>
   <label>OAuth client ID</label>
@@ -143,7 +154,9 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 
   <h3>Controls</h3>
   <p><kbd>Space</kbd> start / stop listening<br>
-  Say <b>"back"</b> or <b>"go back"</b> to return to the start of the sentence (again for the one before)<br>
+  Say <b>"back"</b>, <b>"go back"</b> or <b>"back up"</b> to return to the start of the sentence (again for the one before)<br>
+  A stumble followed by a pause does the same on its own<br>
+  <kbd>Cmd</kbd>+<kbd>F</kbd> find a word or phrase and jump to it (<kbd>Enter</kbd> next, <kbd>Shift</kbd>+<kbd>Enter</kbd> previous)<br>
   <kbd>F</kbd> full screen on / off (<kbd>Esc</kbd> also exits)<br>
   <kbd>Click</kbd> anywhere in the script to edit there<br>
   <kbd>Option</kbd>+<kbd>Click</kbd> a word to move the reading position there<br>
@@ -163,6 +176,13 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <div class="row"><button class="btn" id="pasteCancel">Cancel</button><button class="btn primary" id="pasteOk">Use this text</button></div>
 </dialog>
 
+<div id="find">
+  <input type="text" id="findIn" placeholder="Find in script" spellcheck="false">
+  <span id="findN"></span>
+  <button class="btn" id="findPrev" title="Previous (Shift+Enter)">&uarr;</button>
+  <button class="btn" id="findNext" title="Next (Enter)">&darr;</button>
+  <button class="btn" id="findX" title="Close (Esc)">&times;</button>
+</div>
 <div id="conflicts"></div>
 <div id="toast"></div>
 
@@ -179,7 +199,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem('tp.'+k, JSON.stringify(v)); }catch{} }
 };
 const settings = Object.assign(
-  { size:64, width:88, read:20, line:135, lang:navigator.language || 'en-US', dim:true, light:false, backCmd:true, clientId:'' },
+  { size:64, width:88, read:20, line:135, lang:navigator.language || 'en-US', dim:true, light:false, backCmd:true, autoBack:true, backPause:2, glide:600, clientId:'' },
   store.get('settings', {}));
 // Built-in OAuth client ID, used whenever none has been typed into Settings on this browser.
 const DEFAULT_CLIENT_ID = '629193193557-v9kq4fmf5l27lnckbl047u9tvr91bvva.apps.googleusercontent.com';
@@ -196,6 +216,8 @@ function applySettings(){
   $('sWidth').value = settings.width; $('vWidth').textContent = settings.width + '%';
   $('sRead').value = settings.read; $('vRead').textContent = settings.read + '%';
   $('sLine').value = settings.line; $('vLine').textContent = (settings.line/100).toFixed(2);
+  $('sGlide').value = settings.glide; $('vGlide').textContent = settings.glide <= 250 ? 'fast' : settings.glide <= 700 ? 'medium' : settings.glide <= 1200 ? 'slow' : 'very slow';
+  $('sAuto').checked = !!settings.autoBack; $('sPause').value = settings.backPause; $('vPause').textContent = settings.backPause + ' s';
   $('sLang').value = settings.lang; $('sDim').checked = settings.dim; $('sLight').checked = !!settings.light; $('sBack').checked = !!settings.backCmd; $('sClient').value = settings.clientId;
   store.set('settings', settings);
   retarget();
@@ -291,7 +313,7 @@ function frame(now){
   const actual = stage.scrollTop;
   if (manual || Math.abs(actual - cur) > 2) cur = actual;
   if (!manual && Math.abs(target - cur) > 0.5){
-    cur += (target - cur) * (1 - Math.exp(-dt / 220));
+    cur += (target - cur) * (1 - Math.exp(-dt / (settings.glide || 600)));
     stage.scrollTop = cur;
   }
   requestAnimationFrame(frame);
@@ -390,7 +412,32 @@ function goBackSentence(){
   if (pos - s <= 1 && s > 0) s = sentenceStart(s - 1);   // already at a sentence start: previous sentence
   setPos(s, false);
 }
+// Stumble watch: words heard that did not move the position, followed by silence, mean the reader lost the line.
+let lastSpeech = 0, lastHeard = '', stray = 0, armed = false;
 function onResults(results){
+  const before = pos;
+  processResults(results);
+  const heard = Array.from(results).slice(-2).map(r => r[0].transcript).join(' | ');
+  if (heard === lastHeard) return;
+  lastHeard = heard; lastSpeech = performance.now();
+  if (pos > before){ stray = 0; armed = true; }
+  else if (pos < before){ stray = 0; armed = false; }
+  else stray++;
+}
+function checkStumble(){
+  if (!listening || !settings.autoBack || !armed || editing || pos >= W.length) return;
+  const s = sentenceStart(pos);
+  if (pos === s) return;                                   // between sentences, a pause is normal
+  const quiet = (performance.now() - lastSpeech) / 1000;
+  if (!stray){                                             // plain silence needs twice as long, and not right at the sentence's end
+    if (quiet < settings.backPause * 2) return;
+    if (pos + 2 >= W.length || sentenceStart(pos + 2) !== s) return;
+  } else if (quiet < settings.backPause) return;
+  armed = false; stray = 0;
+  markJump(); setPos(s, false);
+}
+setInterval(checkStumble, 200);
+function processResults(results){
   lastResults = results;
   const chunks = [];
   for (let i = Math.max(skipResult, results.length - 2); i < results.length; i++){
@@ -423,6 +470,7 @@ function onResults(results){
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, skipResult = 0, skipWords = 0, seenResult = 0, seenWords = 0, lastResults = null, restartDelay = 0;
 function markJump(){
+  armed = false; stray = 0;
   // Ignore everything said before a manual jump so old words can't pull the position back.
   if (!lastResults || !lastResults.length){ skipResult = 0; skipWords = 0; return; }
   const i = lastResults.length - 1, r = lastResults[i];
@@ -946,6 +994,44 @@ $('pasteOk').onclick = () => {
   if (paras.some(isDirty) && !confirm('There are unsaved edits to the Google Doc. Replace the script anyway?')) return;
   loadLocal($('pasteText').value); $('pasteDlg').close();
 };
+// Find: matches whole words in order; the last word may be partly typed. Each match moves the reading position.
+let hits = [], hitIdx = -1;
+function findRun(move){
+  document.querySelectorAll('.w.hit').forEach(e => e.classList.remove('hit'));
+  const q = toWords($('findIn').value); hits = [];
+  if (q.length) for (let i = 0; i + q.length <= W.length; i++){
+    let k = 0;
+    while (k < q.length && (k === q.length - 1 ? W[i+k].n.startsWith(q[k]) : W[i+k].n === q[k])) k++;
+    if (k === q.length) hits.push(i);
+  }
+  if (!hits.length){ hitIdx = -1; $('findN').textContent = q.length ? 'no match' : ''; return; }
+  if (!move){ hitIdx = hits.findIndex(i => i >= pos); if (hitIdx < 0) hitIdx = 0; }
+  else hitIdx = ((hitIdx < 0 ? 0 : hitIdx + move) + hits.length) % hits.length;
+  const at = hits[hitIdx];
+  setPos(at, true);
+  for (let k = 0; k < q.length; k++){ const el = T[W[at + k].t].el; if (el && el.isConnected) el.classList.add('hit'); }
+  $('findN').textContent = (hitIdx + 1) + ' of ' + hits.length;
+}
+function openFind(){
+  if (editing) commitEdit(true);
+  $('find').classList.add('open'); $('findIn').focus(); $('findIn').select(); if ($('findIn').value) findRun(0);
+}
+function closeFind(){
+  $('find').classList.remove('open'); $('findIn').blur();
+  document.querySelectorAll('.w.hit').forEach(e => e.classList.remove('hit'));
+}
+$('findBtn').onclick = openFind;
+$('findIn').oninput = () => findRun(0);
+$('findIn').addEventListener('keydown', e => {
+  if (e.key === 'Enter'){ e.preventDefault(); findRun(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape'){ e.preventDefault(); closeFind(); }
+});
+$('findNext').onclick = () => findRun(1);
+$('findPrev').onclick = () => findRun(-1);
+$('findX').onclick = closeFind;
+window.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f'){ e.preventDefault(); e.stopPropagation(); openFind(); }
+}, true);
 $('listen').onclick = () => listening ? stopListening() : startListening();
 $('smaller').onclick = () => { settings.size = Math.max(24, settings.size - 4); applySettings(); };
 $('bigger').onclick = () => { settings.size = Math.min(180, settings.size + 4); applySettings(); };
@@ -967,9 +1053,10 @@ $('gear').onclick = () => $('panel').classList.toggle('open');
 $('closePanel').onclick = () => $('panel').classList.remove('open');
 $('status').onclick = () => { if (docId) sync(true); };
 $('copyAll').onclick = () => navigator.clipboard.writeText(live().map(p => p.text).join('\n')).then(() => toast('Script copied.'));
-for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line']])
+for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line'],['sGlide','glide'],['sPause','backPause']])
   $(id).oninput = e => { settings[key] = +e.target.value; applySettings(); };
 $('sDim').onchange = e => { settings.dim = e.target.checked; applySettings(); };
+$('sAuto').onchange = e => { settings.autoBack = e.target.checked; applySettings(); };
 $('sBack').onchange = e => { settings.backCmd = e.target.checked; applySettings(); };
 $('sLight').onchange = e => { settings.light = e.target.checked; applySettings(); };
 $('sClient').oninput = e => { settings.clientId = e.target.value.trim(); store.set('settings', settings); };
@@ -1023,7 +1110,7 @@ updateStatus();
 requestAnimationFrame(frame);
 
 // Hooks for testing without a microphone.
-window.tp = { seek: t => { const ti = T.findIndex(x => x.el && x.el.textContent === t), w = W.findIndex(x => x.t >= ti); if (w >= 0) setPos(w, true); }, results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: live().map(p => p.text), target }), sync };
+window.tp = { listening: v => { listening = v; }, seek: t => { const ti = T.findIndex(x => x.el && x.el.textContent === t), w = W.findIndex(x => x.t >= ti); if (w >= 0) setPos(w, true); }, results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: live().map(p => p.text), target }), sync };
 </script>
 </body>
 </html>
