@@ -33,7 +33,8 @@ After that, paste a Google Doc link into the bar and press **Open**. The first t
 | Full screen | **Full screen** or `F` (`Esc` exits) |
 | Jump to a word | `Option`+click it (`Alt`+click on Windows) |
 | Find a word or phrase and jump to it | **Find** or `Cmd`+`F`, then `Enter` for the next match, `Shift`+`Enter` for the previous, `Esc` to close |
-| Step back a phrase | Say "back", "go back" or "back up" (say it again for the phrase before). "Sorry", "oops" and "again" also step back once |
+| Go back a sentence | Say "back", "go back" or "back up" (say it again for the sentence before) |
+| Step back a phrase | Say "sorry", "oops" or "again" |
 | Recover from a stumble | Automatic: a stumble followed by a short pause steps back to the start of the phrase. Wherever the reader actually restarts, the prompter follows within a couple of words |
 | Edit the script | Click anywhere in the text and type. `Esc` or a click outside the text finishes |
 | Add a paragraph | While editing, press `Enter` (splits at the cursor) |

@@ -65,16 +65,20 @@ body.paused #mic{background:#e0a800}
 body.paused #paused{display:block}
 #mic[data-s=err]{background:#c62828}
 
-#panel{position:fixed;top:0;right:0;bottom:0;width:min(380px,100vw);z-index:6;background:var(--ui);color:var(--uifg);
-  padding:16px;overflow:auto;font-size:14px;transform:translateX(100%);transition:transform .2s;border-left:1px solid #3a3d44}
-#panel.open{transform:none}
-#panel h2{font-size:16px;margin:0 0 12px}
-#panel h3{font-size:13px;margin:18px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
-#panel label{display:block;margin:10px 0 4px}
-#panel input[type=range]{width:100%}
-#panel input[type=text]{width:100%;background:var(--ui2);border:1px solid #3a3d44;border-radius:6px;padding:7px 10px}
-#panel p,#panel li{color:var(--muted);line-height:1.45}
+#panel{position:fixed;left:0;right:0;bottom:52px;z-index:5;display:none;max-height:38vh;overflow:auto;
+  background:rgba(22,24,28,.97);color:var(--uifg);padding:10px 14px 12px;font-size:13px;border-top:1px solid #3a3d44}
+#panel.open{display:block}
+#panel .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:8px 20px;align-items:end}
+#panel label{display:block;margin:0 0 2px}
+#panel label span{color:var(--muted)}
+#panel .check label{display:flex;gap:7px;align-items:flex-start;line-height:1.3}
+#panel input[type=range]{width:100%;margin:0;display:block}
+#panel input[type=text]{width:100%;background:var(--ui2);border:1px solid #3a3d44;border-radius:6px;padding:5px 8px}
+#panel details{margin-top:10px}
+#panel summary{cursor:pointer;color:var(--muted)}
+#panel p,#panel li{color:var(--muted);line-height:1.45;margin:6px 0}
 #panel ol{padding-left:18px;margin:6px 0}
+#panel .foot{display:flex;gap:8px;align-items:center;margin-top:10px}
 kbd{background:var(--ui2);border:1px solid #3a3d44;border-radius:4px;padding:1px 5px;font-size:12px}
 
 #empty{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px 16px 70px;pointer-events:none}
@@ -129,53 +133,57 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
 </div>
 
 <aside id="panel">
-  <h2>Settings <button class="btn" id="closePanel" style="float:right">Close</button></h2>
-  <label>Text size <span id="vSize"></span></label><input type="range" id="sSize" min="24" max="180">
-  <label>Text width <span id="vWidth"></span></label><input type="range" id="sWidth" min="25" max="100">
-  <label>Reading line, from top <span id="vRead"></span></label><input type="range" id="sRead" min="0" max="60">
-  <label>Line spacing <span id="vLine"></span></label><input type="range" id="sLine" min="100" max="200" step="5">
-  <label>Scroll ahead of the voice by <span id="vAhead"></span></label><input type="range" id="sAhead" min="0" max="3" step="1">
-  <label>Forward scrolling <span id="vGlide"></span></label><input type="range" id="sGlide" min="100" max="2000" step="50">
-  <label>Speech language</label>
-  <input type="text" id="sLang" list="langs" spellcheck="false">
-  <datalist id="langs"><option>en-US<option>en-GB<option>en-AU<option>en-CA<option>es-ES<option>es-MX<option>fr-FR<option>de-DE<option>it-IT<option>pt-BR<option>nl-NL<option>ja-JP</datalist>
-  <label><input type="checkbox" id="sDim"> Dim words already spoken</label>
-  <label><input type="checkbox" id="sLight"> Black text on white background</label>
-  <label><input type="checkbox" id="sBack"> Saying "back", "go back", "sorry" or "again" steps back a phrase</label>
-  <label><input type="checkbox" id="sAuto"> After a stumble and a pause, step back a phrase automatically</label>
-  <label>Pause before stepping back <span id="vPause"></span></label><input type="range" id="sPause" min="0.5" max="5" step="0.25">
-  <label>Step back at most <span id="vLines"></span></label><input type="range" id="sLines" min="1" max="6" step="1">
-
-  <h3>Google Docs link</h3>
-  <label>OAuth client ID</label>
-  <input type="text" id="sClient" placeholder="xxxxxxxx.apps.googleusercontent.com" spellcheck="false">
-  <p>One-time setup, about 15 minutes. Full steps are in README.md next to this file:</p>
-  <ol>
-    <li>Create a project at console.cloud.google.com.</li>
-    <li>Enable the Google Docs API.</li>
-    <li>Set up the OAuth consent screen and add yourself as a test user.</li>
-    <li>Create an OAuth client ID of type "Web application" with this page's origin
-      (<span id="origin"></span>) as an authorized JavaScript origin.</li>
-    <li>Paste the client ID above.</li>
-  </ol>
-
-  <h3>Controls</h3>
-  <p><kbd>Space</kbd> start / stop listening<br>
-  <kbd>Tab</kbd> pause / resume tracking and scrolling (works while editing too)<br>
-  Say <b>"back"</b>, <b>"go back"</b> or <b>"back up"</b> to step back to the start of the phrase (again for the one before)<br>
-  A stumble followed by a short pause does the same on its own<br>
-  Clicking into the text pauses automatically; leaving it resumes<br>
-  <kbd>Cmd</kbd>+<kbd>F</kbd> find a word or phrase and jump to it (<kbd>Enter</kbd> next, <kbd>Shift</kbd>+<kbd>Enter</kbd> previous)<br>
-  <kbd>F</kbd> full screen on / off (<kbd>Esc</kbd> also exits)<br>
-  <kbd>Click</kbd> anywhere in the script to edit there<br>
-  <kbd>Option</kbd>+<kbd>Click</kbd> a word to move the reading position there<br>
-  While editing: <kbd>Enter</kbd> new paragraph, <kbd>Backspace</kbd> at the start of a paragraph joins it to the one above,
-  <kbd>Esc</kbd> or a click outside the text finishes<br>
-  <kbd>↑</kbd> <kbd>↓</kbd> back / forward a few words<br>
-  <kbd>PgUp</kbd> <kbd>PgDn</kbd> previous / next paragraph<br>
-  <kbd>Home</kbd> back to the top<br>
-  Mouse wheel scrolls and moves the reading position</p>
-  <button class="btn" id="copyAll">Copy whole script</button>
+  <div class="grid">
+    <div><label>Text size <span id="vSize"></span></label><input type="range" id="sSize" min="24" max="180"></div>
+    <div><label>Text width <span id="vWidth"></span></label><input type="range" id="sWidth" min="25" max="100"></div>
+    <div><label>Reading line, from top <span id="vRead"></span></label><input type="range" id="sRead" min="0" max="60"></div>
+    <div><label>Line spacing <span id="vLine"></span></label><input type="range" id="sLine" min="100" max="200" step="5"></div>
+    <div><label>Forward scrolling <span id="vGlide"></span></label><input type="range" id="sGlide" min="100" max="2000" step="50"></div>
+    <div><label>Scroll ahead of the voice by <span id="vAhead"></span></label><input type="range" id="sAhead" min="0" max="3" step="1"></div>
+    <div><label>Pause before stepping back <span id="vPause"></span></label><input type="range" id="sPause" min="0.5" max="5" step="0.25"></div>
+    <div><label>Step back at most <span id="vLines"></span></label><input type="range" id="sLines" min="1" max="6" step="1"></div>
+    <div class="check"><label><input type="checkbox" id="sDim"> Dim words already spoken</label></div>
+    <div class="check"><label><input type="checkbox" id="sLight"> Black text on white background</label></div>
+    <div class="check"><label><input type="checkbox" id="sBack"> Spoken commands: "back" for the sentence start, "sorry" or "again" for the phrase start</label></div>
+    <div class="check"><label><input type="checkbox" id="sAuto"> After a stumble and a pause, step back a phrase automatically</label></div>
+    <div><label>Speech language</label><input type="text" id="sLang" list="langs" spellcheck="false">
+      <datalist id="langs"><option>en-US<option>en-GB<option>en-AU<option>en-CA<option>es-ES<option>es-MX<option>fr-FR<option>de-DE<option>it-IT<option>pt-BR<option>nl-NL<option>ja-JP</datalist></div>
+    <div><label>Google OAuth client ID</label><input type="text" id="sClient" placeholder="xxxxxxxx.apps.googleusercontent.com" spellcheck="false"></div>
+  </div>
+  <div class="foot">
+    <button class="btn" id="copyAll">Copy whole script</button>
+    <button class="btn" id="closePanel">Close settings</button>
+  </div>
+  <details>
+    <summary>Keys and voice commands</summary>
+    <p><kbd>Space</kbd> start / stop listening<br>
+    <kbd>Tab</kbd> pause / resume tracking and scrolling (works while editing too)<br>
+    Say <b>"back"</b>, <b>"go back"</b> or <b>"back up"</b> to return to the start of the sentence (again for the one before)<br>
+    Say <b>"sorry"</b>, <b>"oops"</b> or <b>"again"</b> to step back to the start of the phrase; a stumble followed by a short pause does the same on its own<br>
+    Clicking into the text pauses automatically; leaving it resumes<br>
+    <kbd>Cmd</kbd>+<kbd>F</kbd> find a word or phrase and jump to it (<kbd>Enter</kbd> next, <kbd>Shift</kbd>+<kbd>Enter</kbd> previous)<br>
+    <kbd>F</kbd> full screen on / off (<kbd>Esc</kbd> also exits)<br>
+    <kbd>Click</kbd> anywhere in the script to edit there<br>
+    <kbd>Option</kbd>+<kbd>Click</kbd> a word to move the reading position there<br>
+    While editing: <kbd>Enter</kbd> new paragraph, <kbd>Backspace</kbd> at the start of a paragraph joins it to the one above,
+    <kbd>Esc</kbd> or a click outside the text finishes<br>
+    <kbd>&uarr;</kbd> <kbd>&darr;</kbd> back / forward a few words<br>
+    <kbd>PgUp</kbd> <kbd>PgDn</kbd> previous / next paragraph<br>
+    <kbd>Home</kbd> back to the top<br>
+    Mouse wheel scrolls and moves the reading position</p>
+  </details>
+  <details>
+    <summary>Google Docs setup</summary>
+    <p>One-time setup, about 15 minutes. Full steps are in the README:</p>
+    <ol>
+      <li>Create a project at console.cloud.google.com.</li>
+      <li>Enable the Google Docs API.</li>
+      <li>Set up the OAuth consent screen and add yourself as a test user.</li>
+      <li>Create an OAuth client ID of type "Web application" with this page's origin
+        (<span id="origin"></span>) as an authorized JavaScript origin.</li>
+      <li>Paste the client ID above.</li>
+    </ol>
+  </details>
 </aside>
 
 <dialog id="pasteDlg">
@@ -436,6 +444,14 @@ function phraseStart(w){
   const i = W.findIndex(x => x.t >= ti);
   return i < 0 ? W.length : i;
 }
+// Spoken "back": the start of the sentence, or of the one before when already at a sentence start.
+function backSentence(){
+  if (!W.length || pos === 0) return;
+  let st = sentenceStart(pos);
+  if (pos - st <= 1 && st > 0) st = sentenceStart(st - 1);
+  setPos(st, false);
+  loose = true; looseFrom = pos;
+}
 // Step back to the start of the phrase the reader was in (the one before, if they had barely begun it),
 // but never further than the "lines to go back" setting.
 function stepBack(){
@@ -504,7 +520,7 @@ function processResults(results){
     const all = toWords(results[i][0].transcript), off = i === skipResult ? skipWords : 0;
     chunks.push({ i, all, w: off ? all.slice(off) : all });
   }
-  // "back" / "go back" / "back up" each step back a phrase; "sorry", "oops", "again" count as a stumble and step back once.
+  // "back" / "go back" / "back up" each go back a sentence; "sorry", "oops", "again" count as a stumble and step back one phrase.
   // None of them count when the script itself has that word around here.
   if (settings.backCmd){
     const near = new Set();
@@ -520,8 +536,8 @@ function processResults(results){
     }
     if (last){
       skipResult = last.c.i; skipWords = last.k + 1;
-      let n = Math.min(3, backs || (cue ? 1 : 0));
-      while (n--) stepBack();
+      let n = Math.min(3, backs);
+      if (n) while (n--) backSentence(); else if (cue) stepBack();
       armed = false; stray = 0;
       let rest = last.c.all.slice(last.k + 1);
       for (const c of chunks) if (c.i > last.c.i) rest = rest.concat(c.w);
@@ -988,7 +1004,7 @@ async function openDoc(){
   const raw = $('url').value.trim();
   const m = raw.match(/\/document\/d\/([\w-]+)/) || raw.match(/^([\w-]{20,})$/);
   if (!m){ toast('That does not look like a Google Doc link.'); return; }
-  if (!settings.clientId){ $('panel').classList.add('open'); $('sClient').focus(); toast('Add your OAuth client ID first (one-time setup).'); return; }
+  if (!settings.clientId){ placePanel(); $('panel').classList.add('open'); $('sClient').focus(); toast('Add your OAuth client ID first (one-time setup).'); return; }
   if (paras.some(isDirty) && !confirm('There are unsaved edits. Open a different doc anyway?')) return;
   try {
     const d = await api(m[1], null, true);
@@ -1134,7 +1150,9 @@ function onFullChange(){ $('full').textContent = isFull() ? 'Exit full screen' :
 document.addEventListener('fullscreenchange', onFullChange);
 document.addEventListener('webkitfullscreenchange', onFullChange);
 $('full').onclick = toggleFull;
-$('gear').onclick = () => $('panel').classList.toggle('open');
+const placePanel = () => { $('panel').style.bottom = $('bar').offsetHeight + 'px'; };   // sit directly above the toolbar
+$('gear').onclick = () => { placePanel(); $('panel').classList.toggle('open'); };
+window.addEventListener('resize', placePanel);
 $('closePanel').onclick = () => $('panel').classList.remove('open');
 $('status').onclick = () => { if (docId) sync(true); };
 $('copyAll').onclick = () => navigator.clipboard.writeText(live().map(p => p.text).join('\n')).then(() => toast('Script copied.'));
