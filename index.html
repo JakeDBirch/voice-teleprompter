@@ -140,10 +140,10 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <datalist id="langs"><option>en-US<option>en-GB<option>en-AU<option>en-CA<option>es-ES<option>es-MX<option>fr-FR<option>de-DE<option>it-IT<option>pt-BR<option>nl-NL<option>ja-JP</datalist>
   <label><input type="checkbox" id="sDim"> Dim words already spoken</label>
   <label><input type="checkbox" id="sLight"> Black text on white background</label>
-  <label><input type="checkbox" id="sBack"> Saying "back" or "go back" re-reads the sentence</label>
-  <label><input type="checkbox" id="sAuto"> After a stumble and a pause, go back a few lines</label>
-  <label>Lines to go back <span id="vLines"></span></label><input type="range" id="sLines" min="1" max="6" step="1">
-  <label>Pause before going back <span id="vPause"></span></label><input type="range" id="sPause" min="1" max="6" step="0.5">
+  <label><input type="checkbox" id="sBack"> Saying "back", "go back", "sorry" or "again" steps back a phrase</label>
+  <label><input type="checkbox" id="sAuto"> After a stumble and a pause, step back a phrase automatically</label>
+  <label>Pause before stepping back <span id="vPause"></span></label><input type="range" id="sPause" min="0.5" max="5" step="0.25">
+  <label>Step back at most <span id="vLines"></span></label><input type="range" id="sLines" min="1" max="6" step="1">
 
   <h3>Google Docs link</h3>
   <label>OAuth client ID</label>
@@ -161,8 +161,9 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <h3>Controls</h3>
   <p><kbd>Space</kbd> start / stop listening<br>
   <kbd>Tab</kbd> pause / resume tracking and scrolling (works while editing too)<br>
-  Say <b>"back"</b>, <b>"go back"</b> or <b>"back up"</b> to return to the start of the sentence (again for the one before)<br>
-  A stumble followed by a pause steps back a few lines on its own, without passing the start of the sentence<br>
+  Say <b>"back"</b>, <b>"go back"</b> or <b>"back up"</b> to step back to the start of the phrase (again for the one before)<br>
+  A stumble followed by a short pause does the same on its own<br>
+  Clicking into the text pauses automatically; leaving it resumes<br>
   <kbd>Cmd</kbd>+<kbd>F</kbd> find a word or phrase and jump to it (<kbd>Enter</kbd> next, <kbd>Shift</kbd>+<kbd>Enter</kbd> previous)<br>
   <kbd>F</kbd> full screen on / off (<kbd>Esc</kbd> also exits)<br>
   <kbd>Click</kbd> anywhere in the script to edit there<br>
@@ -207,7 +208,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem('tp.'+k, JSON.stringify(v)); }catch{} }
 };
 const settings = Object.assign(
-  { size:64, width:88, read:20, line:135, lang:navigator.language || 'en-US', dim:true, light:false, backCmd:true, autoBack:true, backPause:2, backLines:2, glide:600, clientId:'' },
+  { size:64, width:88, read:20, line:135, lang:navigator.language || 'en-US', dim:true, light:false, backCmd:true, autoBack:true, stumblePause:1, backLines:2, glide:600, clientId:'' },
   store.get('settings', {}));
 // Built-in OAuth client ID, used whenever none has been typed into Settings on this browser.
 const DEFAULT_CLIENT_ID = '629193193557-v9kq4fmf5l27lnckbl047u9tvr91bvva.apps.googleusercontent.com';
@@ -225,8 +226,8 @@ function applySettings(){
   $('sRead').value = settings.read; $('vRead').textContent = settings.read + '%';
   $('sLine').value = settings.line; $('vLine').textContent = (settings.line/100).toFixed(2);
   $('sGlide').value = settings.glide; $('vGlide').textContent = settings.glide <= 250 ? 'fast' : settings.glide <= 700 ? 'medium' : settings.glide <= 1200 ? 'slow' : 'very slow';
-  $('sAuto').checked = !!settings.autoBack; $('sLines').value = settings.backLines; $('vLines').textContent = settings.backLines;
-  $('sPause').value = settings.backPause; $('vPause').textContent = settings.backPause + ' s';
+  $('sAuto').checked = !!settings.autoBack; $('sLines').value = settings.backLines; $('vLines').textContent = settings.backLines + (settings.backLines == 1 ? ' line' : ' lines');
+  $('sPause').value = settings.stumblePause; $('vPause').textContent = settings.stumblePause + ' s';
   $('sLang').value = settings.lang; $('sDim').checked = settings.dim; $('sLight').checked = !!settings.light; $('sBack').checked = !!settings.backCmd; $('sClient').value = settings.clientId;
   store.set('settings', settings);
   retarget();
@@ -396,12 +397,12 @@ function hearWords(words){
         if (d >= 0){
           if (val > bestFraw) bestFraw = val;
           if (val >= thr(d)){ const adj = val - d * 0.08; if (!bestF || adj > bestF.adj) bestF = { np, adj }; }
-        } else if (val >= 8 && (!bestB || val > bestB.val || (val === bestB.val && np > bestB.np))) bestB = { np, val };
+        } else if (val >= (loose ? 4 : 8) && (!bestB || val > bestB.val || (val === bestB.val && np > bestB.np))) bestB = { np, val };
       }
     }
     prev = row;
   }
-  if (bestB && bestB.val >= bestFraw + 3) setPos(bestB.np, false);   // reader went back for a retake
+  if (bestB && bestB.val >= bestFraw + (loose ? 2 : 3)) setPos(bestB.np, false);   // reader went back for a retake
   else if (bestF && bestF.np > pos) setPos(bestF.np, false);
 }
 const toWords = s => s.split(SPLIT).map(norm).filter(Boolean);
@@ -419,35 +420,58 @@ function tokText(ti){
   if (t.el) return t.el.textContent;
   return (t.p.text.match(/\S+/g) || [])[ti - T.findIndex(x => x.p === t.p)] || '';
 }
-function goBackSentence(){
-  let s = sentenceStart(pos);
-  if (pos - s <= 1 && s > 0) s = sentenceStart(s - 1);   // already at a sentence start: previous sentence
-  setPos(s, false);
+// Word index where the phrase containing word w starts: after a comma, dash, colon or full stop, or at a paragraph start.
+const PHRASE_END = /[.!?…,;:—–]["'”’)\]]*$/;
+function phraseStart(w){
+  if (!W.length) return 0;
+  let ti = W[Math.max(0, Math.min(w, W.length - 1))].t;
+  while (ti > 0 && T[ti-1].p === T[ti].p && !PHRASE_END.test(tokText(ti - 1)) && tokText(ti - 1) !== '-') ti--;
+  const i = W.findIndex(x => x.t >= ti);
+  return i < 0 ? W.length : i;
 }
-// Stumble watch: words heard that did not move the position, followed by silence, mean the reader lost the line.
-let lastSpeech = 0, lastHeard = '', stray = 0, armed = false;
+// Step back to the start of the phrase the reader was in (the one before, if they had barely begun it),
+// but never further than the "lines to go back" setting.
+function stepBack(){
+  if (!W.length || pos === 0) return;
+  let c = phraseStart(pos - 1);
+  if (pos - c < 2 && c > 0) c = phraseStart(c - 1);
+  setPos(Math.max(c, linesBack(settings.backLines || 2, 0)), false);
+  loose = true; looseFrom = pos;
+}
+// Stumble watch.
+//  stray  = updates that brought new words without moving the position (the reader said something off-script)
+//  armed  = the position has advanced since the last step back, so another automatic step is allowed
+//  loose  = a restart is likely (after a pause, a stumble or a step back), so a short match earlier in the text is trusted
+let lastSpeech = 0, lastHeard = '', stray = 0, armed = false, loose = false, looseFrom = 0, gapMarked = true;
 function onResults(results){
   if (paused){ lastResults = results; return; }
   const before = pos;
   processResults(results);
-  const heard = Array.from(results).slice(-2).map(r => r[0].transcript).join(' | ');
-  if (heard === lastHeard) return;
-  lastHeard = heard; lastSpeech = performance.now();
-  if (pos > before){ stray = 0; armed = true; }
-  else if (pos < before){ stray = 0; armed = false; }
+  const heard = Array.from(results).slice(-2).map(r => toWords(r[0].transcript).join(' ')).join(' | ');
+  if (heard === lastHeard) return;                         // same words again (e.g. the final copy of an interim result)
+  lastHeard = heard; lastSpeech = performance.now(); gapMarked = false;
+  if (pos > before){ stray = 0; armed = true; if (loose && pos - looseFrom >= 3) loose = false; }
+  else if (pos < before){ stray = 0; armed = false; looseFrom = pos; }
   else stray++;
 }
 function checkStumble(){
-  if (!listening || paused || !settings.autoBack || !armed || editing || pos >= W.length) return;
+  if (!listening || paused || !W.length || pos >= W.length || !lastSpeech) return;
+  const quiet = (performance.now() - lastSpeech) / 1000;
+  if (!gapMarked && quiet >= 0.6){                         // a real pause: what comes next is judged on its own
+    gapMarked = true; cutTail(); loose = true; looseFrom = pos;
+  }
+  if (!settings.autoBack || !armed || editing) return;
   const s = sentenceStart(pos);
   if (pos === s) return;                                   // between sentences, a pause is normal
-  const quiet = (performance.now() - lastSpeech) / 1000;
-  if (!stray){                                             // plain silence needs twice as long, and not right at the sentence's end
-    if (quiet < settings.backPause * 2) return;
+  const wait = settings.stumblePause || 1;
+  if (stray){ if (quiet < wait) return; }
+  else {                                                   // silence with no stumble: slower, and only mid-phrase
+    if (quiet < wait * 2) return;
+    if (phraseStart(pos) === pos) return;                  // pausing at a comma or dash is natural
     if (pos + 2 >= W.length || sentenceStart(pos + 2) !== s) return;
-  } else if (quiet < settings.backPause) return;
+  }
   armed = false; stray = 0;
-  markJump(); setPos(linesBack(settings.backLines || 2, s), false);
+  stepBack();
 }
 // Word index at the start of the line n lines above the current one, never earlier than word index `floor`.
 function linesBack(n, floor){
@@ -462,42 +486,48 @@ function linesBack(n, floor){
   const w = W.findIndex(x => x.t >= ti);
   return w < 0 ? floor : Math.max(w, floor);
 }
-setInterval(checkStumble, 200);
+setInterval(checkStumble, 100);
+const CUES = new Set(['sorry', 'oops', 'whoops', 'again']);
+let seenCmd = {};                                          // per speech result: how many command words were already acted on
 function processResults(results){
   lastResults = results;
   const chunks = [];
   for (let i = Math.max(skipResult, results.length - 2); i < results.length; i++){
-    let w = toWords(results[i][0].transcript), off = 0;
-    if (i === skipResult && skipWords){ off = skipWords; w = w.slice(off); }
-    chunks.push({ i, w, off });
+    const all = toWords(results[i][0].transcript), off = i === skipResult ? skipWords : 0;
+    chunks.push({ i, all, w: off ? all.slice(off) : all });
   }
-  const tailChunk = chunks[chunks.length - 1], mark = () => { if (tailChunk){ seenResult = tailChunk.i; seenWords = tailChunk.off + tailChunk.w.length; } };
-  // A spoken "back" / "go back" that the script does not call for here steps back a sentence.
+  // "back" / "go back" / "back up" each step back a phrase; "sorry", "oops", "again" count as a stumble and step back once.
+  // None of them count when the script itself has that word around here.
   if (settings.backCmd){
-    let scripted = false;
-    for (let k = Math.max(0, pos - 4); k < Math.min(W.length, pos + 8); k++) if (W[k].n === 'back') scripted = true;
-    if (!scripted){
-      let n = 0, last = null;
-      const fresh = (c, k) => c.i > seenResult || (c.i === seenResult && c.off + k >= seenWords);   // not heard in an earlier update
-      chunks.forEach(c => c.w.forEach((x, k) => { if (x === 'back' && fresh(c, k)){ n++; last = { c, k }; } }));
-      if (n){
-        skipResult = last.c.i; skipWords = last.c.off + last.k + 1;
-        while (n--) goBackSentence();
-        let rest = last.c.w.slice(last.k + 1);
-        for (const c of chunks) if (c.i > last.c.i) rest = rest.concat(c.w);
-        mark(); hearWords(rest);
-        return;
-      }
+    const near = new Set();
+    for (let k = Math.max(0, pos - 4); k < Math.min(W.length, pos + 8); k++) near.add(W[k].n);
+    let backs = 0, cue = false, last = null;
+    for (const c of chunks){
+      const seen = seenCmd[c.i] || (seenCmd[c.i] = { b:0, c:0 });
+      const nb = c.all.filter(x => x === 'back').length, nc = c.all.filter(x => CUES.has(x) && !near.has(x)).length;
+      let k = -1;
+      if (nb > seen.b){ if (!near.has('back')){ backs += nb - seen.b; k = c.all.lastIndexOf('back'); } seen.b = nb; }
+      if (nc > seen.c){ if (armed){ cue = true; c.all.forEach((x, j) => { if (CUES.has(x) && j > k) k = j; }); } seen.c = nc; }
+      if (k >= 0) last = { c, k };
+    }
+    if (last){
+      skipResult = last.c.i; skipWords = last.k + 1;
+      let n = Math.min(3, backs || (cue ? 1 : 0));
+      while (n--) stepBack();
+      armed = false; stray = 0;
+      let rest = last.c.all.slice(last.k + 1);
+      for (const c of chunks) if (c.i > last.c.i) rest = rest.concat(c.w);
+      hearWords(rest);
+      return;
     }
   }
-  mark();
   hearWords(chunks.flatMap(c => c.w));
 }
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, listening = false, skipResult = 0, skipWords = 0, seenResult = 0, seenWords = 0, lastResults = null, restartDelay = 0;
-function markJump(){
-  armed = false; stray = 0;
-  // Ignore everything said before a manual jump so old words can't pull the position back.
+let rec = null, listening = false, skipResult = 0, skipWords = 0, lastResults = null, restartDelay = 0;
+function markJump(){ armed = false; stray = 0; cutTail(); }
+// Ignore everything said so far, so old words can't hold the position where it was or pull it back.
+function cutTail(){
   if (!lastResults || !lastResults.length){ skipResult = 0; skipWords = 0; return; }
   const i = lastResults.length - 1, r = lastResults[i];
   if (r.isFinal){ skipResult = i + 1; skipWords = 0; }
@@ -509,7 +539,7 @@ function startListening(){
 }
 function spawnRec(){
   rec = new SR(); rec.continuous = true; rec.interimResults = true; rec.lang = settings.lang;
-  rec.onstart = () => { skipResult = 0; skipWords = 0; seenResult = 0; seenWords = 0; lastResults = null; $('mic').dataset.s = 'on'; };
+  rec.onstart = () => { skipResult = 0; skipWords = 0; seenCmd = {}; lastResults = null; lastHeard = ''; $('mic').dataset.s = 'on'; };
   rec.onresult = e => { restartDelay = 0; onResults(e.results); };
   rec.onerror = e => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture'){
@@ -569,6 +599,7 @@ function enterEdit(p, x, y, off){
   if (editing === p) return;
   if (editing) commitEdit(true);
   editing = p; p.editing = true;
+  if (!paused) setPaused(true, true);      // editing freezes the script
   const el = p.el;
   el.classList.add('editing');
   try { el.contentEditable = 'plaintext-only'; } catch { el.contentEditable = 'true'; }
@@ -604,6 +635,7 @@ function commitEdit(final){
     editing = null; p.editing = false;
     p.el.contentEditable = 'false'; p.el.classList.remove('editing');
     renderPara(p);
+    setTimeout(() => { if (!editing && autoPaused) setPaused(false); }, 0);   // left the text: carry on
   }
   reindex();
   afterChange();
@@ -1059,13 +1091,18 @@ window.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f'){ e.preventDefault(); e.stopPropagation(); openFind(); }
 }, true);
 // Pause freezes voice tracking and automatic scrolling without turning the microphone off.
-function togglePause(){
-  paused = !paused;
+let autoPaused = false;                // paused because someone clicked into the text, not by Tab or the button
+function setPaused(v, auto){
+  autoPaused = v && !!auto;
+  if (paused === v) { $('paused').textContent = autoPaused ? 'Paused while editing' : 'Paused \u00b7 Tab to resume'; return; }
+  paused = v;
   document.body.classList.toggle('paused', paused);
+  $('paused').textContent = autoPaused ? 'Paused while editing' : 'Paused \u00b7 Tab to resume';
   $('pauseBtn').textContent = paused ? 'Resume' : 'Pause';
   $('pauseBtn').classList.toggle('on', paused);
-  if (!paused){ markJump(); lastSpeech = performance.now(); }   // ignore whatever was said while paused
+  if (!paused){ markJump(); lastSpeech = performance.now(); gapMarked = true; }   // ignore whatever was said while paused
 }
+function togglePause(){ setPaused(!paused, false); }
 $('pauseBtn').onclick = togglePause;
 window.addEventListener('keydown', e => {
   if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
@@ -1093,7 +1130,7 @@ $('gear').onclick = () => $('panel').classList.toggle('open');
 $('closePanel').onclick = () => $('panel').classList.remove('open');
 $('status').onclick = () => { if (docId) sync(true); };
 $('copyAll').onclick = () => navigator.clipboard.writeText(live().map(p => p.text).join('\n')).then(() => toast('Script copied.'));
-for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line'],['sGlide','glide'],['sPause','backPause'],['sLines','backLines']])
+for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line'],['sGlide','glide'],['sPause','stumblePause'],['sLines','backLines']])
   $(id).oninput = e => { settings[key] = +e.target.value; applySettings(); };
 $('sDim').onchange = e => { settings.dim = e.target.checked; applySettings(); };
 $('sAuto').onchange = e => { settings.autoBack = e.target.checked; applySettings(); };
