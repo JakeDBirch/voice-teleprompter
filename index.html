@@ -135,7 +135,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <label>Reading line, from top <span id="vRead"></span></label><input type="range" id="sRead" min="0" max="60">
   <label>Line spacing <span id="vLine"></span></label><input type="range" id="sLine" min="100" max="200" step="5">
   <label>Scroll ahead of the voice by <span id="vAhead"></span></label><input type="range" id="sAhead" min="0" max="3" step="1">
-  <label>Scrolling <span id="vGlide"></span></label><input type="range" id="sGlide" min="100" max="2000" step="50">
+  <label>Forward scrolling <span id="vGlide"></span></label><input type="range" id="sGlide" min="100" max="2000" step="50">
   <label>Speech language</label>
   <input type="text" id="sLang" list="langs" spellcheck="false">
   <datalist id="langs"><option>en-US<option>en-GB<option>en-AU<option>en-CA<option>es-ES<option>es-MX<option>fr-FR<option>de-DE<option>it-IT<option>pt-BR<option>nl-NL<option>ja-JP</datalist>
@@ -328,7 +328,8 @@ function frame(now){
   if (manual || Math.abs(actual - cur) > 2) cur = actual;
   if (Math.abs(target - cur) <= 0.5) seeking = false;
   if (!manual && (!paused || seeking) && Math.abs(target - cur) > 0.5){
-    cur += (target - cur) * (1 - Math.exp(-dt / (settings.glide || 600)));
+    const glide = settings.glide || 600, tau = target < cur ? Math.min(glide, 150) : glide;   // going back is always quick
+    cur += (target - cur) * (1 - Math.exp(-dt / tau));
     stage.scrollTop = cur;
   }
   requestAnimationFrame(frame);
