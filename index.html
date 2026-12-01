@@ -144,7 +144,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
     <div><label>Step back at most <span id="vLines"></span></label><input type="range" id="sLines" min="1" max="6" step="1"></div>
     <div class="check"><label><input type="checkbox" id="sDim"> Dim words already spoken</label></div>
     <div class="check"><label><input type="checkbox" id="sLight"> Black text on white background</label></div>
-    <div class="check"><label><input type="checkbox" id="sBack"> Spoken commands: "back" for the sentence start, "sorry" or "again" for the phrase start</label></div>
+    <div class="check"><label><input type="checkbox" id="sBack"> Spoken commands: "back" or "up" for the sentence start, "sorry" or "again" for the phrase start</label></div>
     <div class="check"><label><input type="checkbox" id="sAuto"> After a stumble and a pause, step back a phrase automatically</label></div>
     <div><label>Speech language</label><input type="text" id="sLang" list="langs" spellcheck="false">
       <datalist id="langs"><option>en-US<option>en-GB<option>en-AU<option>en-CA<option>es-ES<option>es-MX<option>fr-FR<option>de-DE<option>it-IT<option>pt-BR<option>nl-NL<option>ja-JP</datalist></div>
@@ -158,7 +158,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
     <summary>Keys and voice commands</summary>
     <p><kbd>Space</kbd> start / stop listening<br>
     <kbd>Tab</kbd> pause / resume tracking and scrolling (works while editing too)<br>
-    Say <b>"back"</b>, <b>"go back"</b> or <b>"back up"</b> to return to the start of the sentence (again for the one before)<br>
+    Say <b>"back"</b>, <b>"go back"</b>, <b>"back up"</b>, <b>"up"</b> or <b>"go up"</b> to return to the start of the sentence (again for the one before)<br>
     Say <b>"sorry"</b>, <b>"oops"</b> or <b>"again"</b> to step back to the start of the phrase; a stumble followed by a short pause does the same on its own<br>
     Clicking into the text pauses automatically; leaving it resumes<br>
     <kbd>Cmd</kbd>+<kbd>F</kbd> find a word or phrase and jump to it (<kbd>Enter</kbd> next, <kbd>Shift</kbd>+<kbd>Enter</kbd> previous)<br>
@@ -520,7 +520,7 @@ function processResults(results){
     const all = toWords(results[i][0].transcript), off = i === skipResult ? skipWords : 0;
     chunks.push({ i, all, w: off ? all.slice(off) : all });
   }
-  // "back" / "go back" / "back up" each go back a sentence; "sorry", "oops", "again" count as a stumble and step back one phrase.
+  // "back" / "go back" / "back up" / "up" / "go up" each go back a sentence; "sorry", "oops", "again" count as a stumble and step back one phrase.
   // None of them count when the script itself has that word around here.
   if (settings.backCmd){
     const near = new Set();
@@ -528,9 +528,14 @@ function processResults(results){
     let backs = 0, cue = false, last = null;
     for (const c of chunks){
       const seen = seenCmd[c.i] || (seenCmd[c.i] = { b:0, c:0 });
-      const nb = c.all.filter(x => x === 'back').length, nc = c.all.filter(x => CUES.has(x) && !near.has(x)).length;
+      // "back" and "up" are the go-back words; "back up" is one command, not two
+      const cmds = []; c.all.forEach((x, j) => { if (x === 'back' || (x === 'up' && c.all[j-1] !== 'back')) cmds.push(j); });
+      const nb = cmds.length, nc = c.all.filter(x => CUES.has(x) && !near.has(x)).length;
       let k = -1;
-      if (nb > seen.b){ if (!near.has('back')){ backs += nb - seen.b; k = c.all.lastIndexOf('back'); } seen.b = nb; }
+      if (nb > seen.b){
+        for (const j of cmds.slice(seen.b)) if (!near.has(c.all[j])){ backs++; k = c.all[j+1] === 'up' && c.all[j] === 'back' ? j + 1 : j; }
+        seen.b = nb;
+      }
       if (nc > seen.c){ if (armed){ cue = true; c.all.forEach((x, j) => { if (CUES.has(x) && j > k) k = j; }); } seen.c = nc; }
       if (k >= 0) last = { c, k };
     }
