@@ -134,6 +134,7 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   <label>Text width <span id="vWidth"></span></label><input type="range" id="sWidth" min="25" max="100">
   <label>Reading line, from top <span id="vRead"></span></label><input type="range" id="sRead" min="0" max="60">
   <label>Line spacing <span id="vLine"></span></label><input type="range" id="sLine" min="100" max="200" step="5">
+  <label>Scroll ahead of the voice by <span id="vAhead"></span></label><input type="range" id="sAhead" min="0" max="3" step="1">
   <label>Scrolling <span id="vGlide"></span></label><input type="range" id="sGlide" min="100" max="2000" step="50">
   <label>Speech language</label>
   <input type="text" id="sLang" list="langs" spellcheck="false">
@@ -208,7 +209,7 @@ const store = {
   set(k, v){ try{ localStorage.setItem('tp.'+k, JSON.stringify(v)); }catch{} }
 };
 const settings = Object.assign(
-  { size:64, width:88, read:20, line:135, lang:navigator.language || 'en-US', dim:true, light:false, backCmd:true, autoBack:true, stumblePause:1, backLines:2, glide:600, clientId:'' },
+  { size:64, width:88, read:20, line:135, lang:navigator.language || 'en-US', dim:true, light:false, backCmd:true, lookahead:1, autoBack:true, stumblePause:1, backLines:2, glide:600, clientId:'' },
   store.get('settings', {}));
 // Built-in OAuth client ID, used whenever none has been typed into Settings on this browser.
 const DEFAULT_CLIENT_ID = '629193193557-v9kq4fmf5l27lnckbl047u9tvr91bvva.apps.googleusercontent.com';
@@ -225,6 +226,7 @@ function applySettings(){
   $('sWidth').value = settings.width; $('vWidth').textContent = settings.width + '%';
   $('sRead').value = settings.read; $('vRead').textContent = settings.read + '%';
   $('sLine').value = settings.line; $('vLine').textContent = (settings.line/100).toFixed(2);
+  $('sAhead').value = settings.lookahead; $('vAhead').textContent = settings.lookahead + (settings.lookahead == 1 ? ' word' : ' words');
   $('sGlide').value = settings.glide; $('vGlide').textContent = settings.glide <= 250 ? 'fast' : settings.glide <= 700 ? 'medium' : settings.glide <= 1200 ? 'slow' : 'very slow';
   $('sAuto').checked = !!settings.autoBack; $('sLines').value = settings.backLines; $('vLines').textContent = settings.backLines + (settings.backLines == 1 ? ' line' : ' lines');
   $('sPause').value = settings.stumblePause; $('vPause').textContent = settings.stumblePause + ' s';
@@ -309,12 +311,14 @@ function paint(){
 }
 
 /* ---------- scrolling ---------- */
+let ahead = false;   // true only while voice tracking is advancing
 let target = 0, cur = 0, manual = false, manualTimer = 0, lastFrame = 0, paused = false, seeking = false;
 const readPx = () => stage.clientHeight * settings.read / 100;
 const tokEl = t => t.el && t.el.isConnected ? t.el : t.p.el;   // a word being retyped may have lost its element
 function retarget(){
   if (!T.length){ target = 0; return; }
-  const el = tokEl(T[Math.min(tokenPos(), T.length - 1)]);
+  // While the reader is moving forward, aim at the line of a word slightly ahead, so the scroll starts as they begin a line's last word.
+  const el = tokEl(T[Math.min(tokenPos() + (ahead ? settings.lookahead || 0 : 0), T.length - 1)]);
   const y = el.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop;
   target = Math.max(0, y - readPx());
 }
@@ -332,6 +336,7 @@ function frame(now){
 function setPos(np, jumped){
   np = Math.max(0, Math.min(np, W.length));
   if (np === pos) return;
+  ahead = !jumped && np > pos;
   pos = np; paint();
   if (jumped){ markJump(); seeking = true; }   // a deliberate jump scrolls even while paused
 }
@@ -459,6 +464,7 @@ function checkStumble(){
   const quiet = (performance.now() - lastSpeech) / 1000;
   if (!gapMarked && quiet >= 0.6){                         // a real pause: what comes next is judged on its own
     gapMarked = true; cutTail(); loose = true; looseFrom = pos;
+    if (ahead){ ahead = false; retarget(); }             // reader stopped: bring the line they are on back into place
   }
   if (!settings.autoBack || !armed || editing) return;
   const s = sentenceStart(pos);
@@ -1130,7 +1136,7 @@ $('gear').onclick = () => $('panel').classList.toggle('open');
 $('closePanel').onclick = () => $('panel').classList.remove('open');
 $('status').onclick = () => { if (docId) sync(true); };
 $('copyAll').onclick = () => navigator.clipboard.writeText(live().map(p => p.text).join('\n')).then(() => toast('Script copied.'));
-for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line'],['sGlide','glide'],['sPause','stumblePause'],['sLines','backLines']])
+for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line'],['sGlide','glide'],['sAhead','lookahead'],['sPause','stumblePause'],['sLines','backLines']])
   $(id).oninput = e => { settings[key] = +e.target.value; applySettings(); };
 $('sDim').onchange = e => { settings.dim = e.target.checked; applySettings(); };
 $('sAuto').onchange = e => { settings.autoBack = e.target.checked; applySettings(); };
