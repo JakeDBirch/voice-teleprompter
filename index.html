@@ -64,6 +64,8 @@ body.paused #mic{background:#e0a800}
   border-radius:999px;padding:5px 12px;font-size:13px}
 body.paused #paused{display:block}
 #mic[data-s=err]{background:#c62828}
+#mic[data-s=lost]{background:#e65100}
+#heard{flex:1;min-width:0;opacity:.75;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 #panel{position:fixed;left:0;right:0;bottom:52px;z-index:5;display:none;max-height:38vh;overflow:auto;
   background:rgba(22,24,28,.97);color:var(--uifg);padding:10px 14px 12px;font-size:13px;border-top:1px solid #3a3d44}
@@ -152,6 +154,8 @@ dialog .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
   </div>
   <div class="foot">
     <button class="btn" id="copyAll">Copy whole script</button>
+    <button class="btn" id="copyDiag" title="Copies a log of what the microphone heard and what the teleprompter did, for troubleshooting">Copy diagnostics</button>
+    <span id="heard"></span>
     <button class="btn" id="closePanel">Close settings</button>
   </div>
   <details>
@@ -395,6 +399,7 @@ const thr = d => d <= 2 ? 2 : d <= 8 ? 4 : d <= 25 ? 6 : 8;
 
 // Align the last few spoken words against the script around the current position.
 function hearWords(words){
+  heardTail = words;
   const tail = words.slice(-8), m = tail.length;
   if (!m || !W.length) return;
   const lo = Math.max(0, pos - BACK), hi = Math.min(W.length, pos + AHEAD), n = hi - lo;
@@ -475,13 +480,56 @@ function onResults(results){
   lastHeard = heard; lastSpeech = performance.now(); gapMarked = false;
   if (pos > before){ stray = 0; armed = true; if (loose && pos - looseFrom >= 3) loose = false; }
   else if (pos < before){ stray = 0; armed = false; looseFrom = pos; }
-  else stray++;
+  else {
+    stray++;
+    if (stray >= 3 && resync()){ stray = 0; armed = false; looseFrom = pos; }
+  }
+  if (listening && !paused) $('mic').dataset.s = stray >= 6 ? 'lost' : 'on';
+  diag('heard', '"' + heard.split(' ').slice(-6).join(' ') + '" pos ' + before + (pos !== before ? '>' + pos : '') + (stray ? ' stray ' + stray : ''));
+  showHeard(heard);
+}
+// Lost the place (the reader skipped ahead, or the position was left somewhere else): if the last five words heard
+// appear in exactly one spot in the whole script, go there.
+let heardTail = [];
+function resync(){
+  const w = heardTail, N = 5;
+  for (const end of [w.length, w.length - 1]){
+    if (end < N) break;
+    const q = w.slice(end - N, end); let hit = -1, count = 0;
+    for (let j = 0; j + N <= W.length && count < 2; j++){
+      let ok = true;
+      for (let k = 0; k < N; k++) if (!same(q[k], W[j + k].n)){ ok = false; break; }
+      if (ok){ count++; hit = j + N; }
+    }
+    if (count === 1 && (hit > pos || hit < pos - 8)){ diag('resync', pos + '>' + hit); setPos(hit, true); return true; }
+  }
+  return false;
+}
+// Troubleshooting log: what the recogniser did and heard, newest last.
+const dlog = [], T0 = performance.now();
+function diag(type, info){
+  dlog.push(((performance.now() - T0) / 1000).toFixed(1) + 's ' + type + (info ? ' ' + info : ''));
+  if (dlog.length > 500) dlog.shift();
+}
+function showHeard(heard){
+  if (!$('panel').classList.contains('open') && !$('panel').offsetParent) return;
+  $('heard').textContent = heard ? 'Heard: \u2026' + heard.replace(/ \| /g, ' ').split(' ').slice(-8).join(' ') : '';
+}
+function diagText(){
+  const st = Object.assign({}, settings); delete st.clientId;
+  return ['Voice teleprompter diagnostics', new Date().toISOString(), navigator.userAgent,
+    'page: ' + location.origin + location.pathname + ' secure:' + window.isSecureContext,
+    'speech recognition: ' + (window.SpeechRecognition ? 'standard' : window.webkitSpeechRecognition ? 'webkit' : 'none'),
+    'window: ' + innerWidth + 'x' + innerHeight + ' dpr ' + devicePixelRatio + ' visible:' + document.visibilityState,
+    'script: ' + W.length + ' words, position ' + pos + ', source ' + (typeof docId !== 'undefined' && docId ? 'google doc' : 'pasted'),
+    'state: listening ' + listening + ', paused ' + paused + ', mic ' + ($('mic').dataset.s || 'off') + ', skip ' + skipResult + '/' + skipWords + ', results ' + (lastResults ? lastResults.length : 0),
+    'settings: ' + JSON.stringify(st), '--- log (seconds since page load) ---'].concat(dlog).join('\n');
 }
 function checkStumble(){
   if (!listening || paused || !W.length || pos >= W.length || !lastSpeech) return;
   const quiet = (performance.now() - lastSpeech) / 1000;
   if (!gapMarked && quiet >= 0.6){                         // a real pause: what comes next is judged on its own
-    gapMarked = true; cutTail(); loose = true; looseFrom = pos;
+    gapMarked = true; cutTail(); diag('pause', 'skip ' + skipResult + '/' + skipWords); loose = true; looseFrom = pos;
     if (ahead){ ahead = false; retarget(); }             // reader stopped: bring the line they are on back into place
   }
   if (!settings.autoBack || !armed || editing) return;
@@ -495,7 +543,7 @@ function checkStumble(){
     if (pos + 2 >= W.length || sentenceStart(pos + 2) !== s) return;
   }
   armed = false; stray = 0;
-  stepBack();
+  const from = pos; stepBack(); diag('auto-back', from + '>' + pos);
 }
 // Word index at the start of the line n lines above the current one, never earlier than word index `floor`.
 function linesBack(n, floor){
@@ -515,6 +563,20 @@ const CUES = new Set(['sorry', 'oops', 'whoops', 'again']);
 let seenCmd = {};                                          // per speech result: how many command words were already acted on
 function processResults(results){
   lastResults = results;
+  const n = results.length;
+  // Some browsers reuse result slots instead of adding new ones. Make sure a cut-off made earlier
+  // (see cutTail) can never swallow speech that came after it.
+  if (n < lastLen){ skipResult = Math.min(skipResult, Math.max(0, n - 1)); skipWords = 0; seenCmd = {}; cutSig = null; diag('results-shrank', lastLen + '>' + n); }
+  lastLen = n;
+  if (n && cutSig){
+    if (skipResult >= n){                                    // nothing newer than the cut: is the last slot still what it was?
+      if (toWords(results[n-1][0].transcript).join(' ') !== cutSig.join(' ')){ skipResult = n - 1; skipWords = 0; cutSig = null; diag('slot-reused', 'final'); }
+    } else if (skipWords){                                   // cut inside an unfinished result: is it still the same utterance?
+      const all = toWords(results[skipResult][0].transcript), k = Math.min(4, skipWords, cutSig.length);
+      let diff = 0; for (let j = 0; j < k; j++) if (all[j] !== cutSig[j]) diff++;
+      if (diff * 2 > k){ skipWords = 0; cutSig = null; seenCmd[skipResult] = null; diag('slot-reused', 'interim'); }
+    }
+  }
   const chunks = [];
   for (let i = Math.max(skipResult, results.length - 2); i < results.length; i++){
     const all = toWords(results[i][0].transcript), off = i === skipResult ? skipWords : 0;
@@ -554,35 +616,64 @@ function processResults(results){
 }
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false, skipResult = 0, skipWords = 0, lastResults = null, restartDelay = 0;
+let lastLen = 0, cutSig = null, lastEvent = 0;
 function markJump(){ armed = false; stray = 0; cutTail(); }
 // Ignore everything said so far, so old words can't hold the position where it was or pull it back.
 function cutTail(){
-  if (!lastResults || !lastResults.length){ skipResult = 0; skipWords = 0; return; }
+  if (!lastResults || !lastResults.length){ skipResult = 0; skipWords = 0; cutSig = null; return; }
   const i = lastResults.length - 1, r = lastResults[i];
+  cutSig = toWords(r[0].transcript);
   if (r.isFinal){ skipResult = i + 1; skipWords = 0; }
-  else { skipResult = i; skipWords = toWords(r[0].transcript).length; }
+  else { skipResult = i; skipWords = cutSig.length; }
 }
 function startListening(){
-  if (!SR){ toast('This browser has no speech recognition. Use Chrome, Edge or Safari.'); return; }
-  listening = true; restartDelay = 0; spawnRec(); updateListenUi();
+  if (!SR){ toast('This browser has no speech recognition. Use Chrome, Edge or Safari.'); diag('no-speech-api'); return; }
+  listening = true; restartDelay = 0; diag('listen-start'); spawnRec(); updateListenUi();
 }
 function spawnRec(){
-  rec = new SR(); rec.continuous = true; rec.interimResults = true; rec.lang = settings.lang;
-  rec.onstart = () => { skipResult = 0; skipWords = 0; seenCmd = {}; lastResults = null; lastHeard = ''; $('mic').dataset.s = 'on'; };
-  rec.onresult = e => { restartDelay = 0; onResults(e.results); };
-  rec.onerror = e => {
+  const r = new SR(); rec = r; r.continuous = true; r.interimResults = true; r.lang = settings.lang;
+  const again = () => {                                      // start a fresh recogniser after this one ends or fails
+    if (rec !== r) return;
+    rec = null; setTimeout(() => { if (listening && !rec) spawnRec(); }, restartDelay);
+  };
+  lastEvent = performance.now();
+  r.onstart = () => {
+    if (rec !== r) return;
+    lastEvent = performance.now(); diag('rec-start');
+    skipResult = 0; skipWords = 0; seenCmd = {}; lastResults = null; lastHeard = ''; lastLen = 0; cutSig = null; $('mic').dataset.s = 'on';
+  };
+  r.onaudiostart = r.onspeechstart = r.onspeechend = () => { if (rec === r) lastEvent = performance.now(); };
+  r.onresult = e => { if (rec !== r) return; restartDelay = 0; onResults(e.results); };
+  r.onerror = e => {
+    if (rec !== r) return;
+    lastEvent = performance.now(); diag('rec-error', e.error + (e.message ? ' ' + e.message : ''));
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture'){
       listening = false; updateListenUi(); $('mic').dataset.s = 'err';
       toast('Microphone unavailable (' + e.error + '). Allow mic access for this page and try again.');
     } else if (e.error !== 'no-speech' && e.error !== 'aborted'){
       $('mic').dataset.s = 'err'; restartDelay = Math.min(5000, (restartDelay || 250) * 2);
+      if (e.error === 'network') toast('Speech recognition lost its connection. Retrying\u2026');
     }
   };
-  rec.onend = () => { if (listening) setTimeout(() => { if (listening) spawnRec(); }, restartDelay); };
-  try { rec.start(); } catch {}
+  r.onend = () => { if (rec !== r) return; diag('rec-end'); again(); };
+  try { r.start(); }
+  catch (err){                                               // e.g. the previous recogniser has not let go yet: try again shortly
+    diag('rec-start-failed', String(err && err.message || err));
+    restartDelay = Math.min(5000, (restartDelay || 250) * 2); again();
+  }
 }
+// If the recogniser goes quiet without saying it ended, replace it.
+setInterval(() => {
+  if (!listening || !rec || document.visibilityState !== 'visible') return;
+  if (performance.now() - lastEvent < 20000) return;
+  diag('watchdog-restart');
+  const old = rec; rec = null; old.onend = null;
+  try { old.abort(); } catch {}
+  restartDelay = 300; setTimeout(() => { if (listening && !rec) spawnRec(); }, restartDelay);
+}, 2000);
 function stopListening(){
-  listening = false; if (rec){ rec.onend = null; try { rec.stop(); } catch {} }
+  listening = false; diag('listen-stop');
+  if (rec){ const old = rec; rec = null; try { old.stop(); } catch {} }
   $('mic').dataset.s = ''; updateListenUi();
 }
 function updateListenUi(){
@@ -1129,6 +1220,7 @@ function setPaused(v, auto){
   $('paused').textContent = autoPaused ? 'Paused while editing' : 'Paused \u00b7 Tab to resume';
   $('pauseBtn').textContent = paused ? 'Resume' : 'Pause';
   $('pauseBtn').classList.toggle('on', paused);
+  diag(paused ? 'paused' : 'resumed', autoPaused ? 'editing' : '');
   if (!paused){ markJump(); lastSpeech = performance.now(); gapMarked = true; }   // ignore whatever was said while paused
 }
 function togglePause(){ setPaused(!paused, false); }
@@ -1160,6 +1252,10 @@ $('gear').onclick = () => { placePanel(); $('panel').classList.toggle('open'); }
 window.addEventListener('resize', placePanel);
 $('closePanel').onclick = () => $('panel').classList.remove('open');
 $('status').onclick = () => { if (docId) sync(true); };
+$('copyDiag').onclick = () => {
+  const t = diagText();
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('Diagnostics copied. Paste them into a message.'), () => window.prompt('Copy this text:', t));
+};
 $('copyAll').onclick = () => navigator.clipboard.writeText(live().map(p => p.text).join('\n')).then(() => toast('Script copied.'));
 for (const [id, key] of [['sSize','size'],['sWidth','width'],['sRead','read'],['sLine','line'],['sGlide','glide'],['sAhead','lookahead'],['sPause','stumblePause'],['sLines','backLines']])
   $(id).oninput = e => { settings[key] = +e.target.value; applySettings(); };
@@ -1218,7 +1314,7 @@ updateStatus();
 requestAnimationFrame(frame);
 
 // Hooks for testing without a microphone.
-window.tp = { paused: () => paused, listening: v => { listening = v; }, seek: t => { const ti = T.findIndex(x => x.el && x.el.textContent === t), w = W.findIndex(x => x.t >= ti); if (w >= 0) setPos(w, true); }, results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), state: () => ({ pos, words: W.length, paras: live().map(p => p.text), target }), sync };
+window.tp = { paused: () => paused, listening: v => { listening = v; }, seek: t => { const ti = T.findIndex(x => x.el && x.el.textContent === t), w = W.findIndex(x => x.t >= ti); if (w >= 0) setPos(w, true); }, results: list => onResults(list.map(([t, f]) => ({ 0:{ transcript:t }, isFinal:!!f }))), hear: s => hearWords(toWords(s)), diag: diagText, state: () => ({ pos, stray, skipResult, skipWords, words: W.length, paras: live().map(p => p.text), target }), sync };
 </script>
 </body>
 </html>

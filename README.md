@@ -53,6 +53,14 @@ The toolbar hides while listening and comes back when the mouse moves. The dot i
 - The status pill shows **Saved to doc**, **Unsaved edits**, **Saving…**, or an error. Closing the tab with unsaved edits triggers a warning.
 - Google sign-in lasts one hour. After that the pill shows **Sign in again to save**; click it to reconnect. Edits are held on screen until you do.
 
+## If tracking stops
+
+- Use Chrome or Edge on a computer. Safari works less reliably, Firefox has no speech recognition, and phones tend to cut recognition off after each sentence.
+- The dot in the bottom-right corner shows the microphone: green is listening, orange means it hears you but cannot find those words near the current spot, red is a recognition error, grey is off.
+- If you skip ahead or ad-lib for a while, it picks the place up again once it hears five words in a row that appear in only one spot in the script. You can also Option/Alt+click a word, or use Find, to put it back yourself.
+- Settings shows the last words it heard, so you can check the microphone is being understood.
+- To report a problem, open Settings and press **Copy diagnostics** right after it happens, then paste the text into a message. It contains the browser version, the settings and a log of the last few hundred things it heard and did (which includes the words spoken), but not your Google account or client ID.
+
 ## Limits
 
 - Paragraphs added here take the formatting of the paragraph above them (a paragraph added after a heading becomes normal text). Bold, italics and other formatting can only be applied in Google Docs.
